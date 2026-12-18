@@ -6,7 +6,7 @@ from pathlib import Path
 from . import __version__
 from .pipeline import prepare_avatar, load_profile
 from .game.locate import find_game, ARCHIVES
-from .game.inspect import report
+from .game.inspect import full_report
 from .game.backend import get_backend, NoBackend
 
 DEFAULT_PROFILE = None  # built-in profile, see vroidbh/profile.py
@@ -24,14 +24,7 @@ def cmd_inspect(a):
     if not game:
         sys.exit("Couldn't find Star Wars: Bounty Hunter. Pass --game <folder>.")
     print(f"game folder: {game}")
-    parts = []
-    for name in ARCHIVES:
-        p = game / name
-        if p.is_file():
-            parts.append(report(p))
-    exe = sorted(x.name for x in game.iterdir() if x.suffix.lower() in (".exe", ".dll"))
-    parts.insert(0, "executables: " + ", ".join(exe))
-    text = "\n\n".join(parts)
+    text = full_report(game, ARCHIVES, progress=print)
     out = Path(a.out)
     out.write_text(text)
     print(text[:4000])

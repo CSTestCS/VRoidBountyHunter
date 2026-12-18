@@ -17,7 +17,7 @@ from . import __version__
 from .profile import load_profile
 from .pipeline import prepare_avatar
 from .game.locate import find_game, ARCHIVES
-from .game.inspect import report
+from .game.inspect import full_report
 from .game.backend import get_backend, NoBackend
 
 TITLE = "VRoid Bounty Hunter"
@@ -242,10 +242,7 @@ class App:
         game = self.game
 
         def work():
-            parts = ["executables: " + ", ".join(sorted(x.name for x in game.iterdir()
-                                                       if x.suffix.lower() in (".exe", ".dll")))]
-            parts += [report(game / a) for a in ARCHIVES if (game / a).is_file()]
-            out.write_text("\n\n".join(parts))
+            out.write_text(full_report(game, ARCHIVES), encoding="utf-8")
             return out
 
         def done(path):

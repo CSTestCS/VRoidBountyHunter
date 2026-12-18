@@ -10,6 +10,18 @@
 
 None of this is publicly documented for the 2024 release. Known so far:
 
+- The executable is `TangoPC.exe`, with D3D11, D3D12 and Vulkan renderers.
+- `.buny` header: the 16-byte magic `BunyArchTheForge`, then u64 fields. The
+  field at 0x20 is 80 (the table start), and the next three are region
+  boundaries. The first region's length divides by 40 in both archives:
+  17,815 records in `data.buny` and 243 in `data_1.buny`. The data is
+  compressed (entropy about 7.7 bits/byte).
+- `data_1.buny` holds newer shaders plus the player character's files, so it
+  looks like an update archive that overrides `data.buny`.
+- Player model: `data/actors/characters/jango/jango_bf.bin`, with the
+  variants `jangowithhead_bf.bin`, `jangopack_bf.bin` and `jangopackmsl_bf.bin`.
+  Animation sets: `data/actors/asets/*.aset` (e.g. `biped_core_male.aset`).
+  `.abin` files are probably the animation data.
 - Game data is in `data.buny` and `data_1.buny`. A community QuickBMS script
   (`bountyhunter_pc.bms` on ResHax) extracts them, so the archive is
   readable, but the script needs an account to download and isn't
