@@ -1,0 +1,6 @@
+{
+  "comment": "Target the avatar is fitted to. When a game backend exists, height and skeleton are measured from your installed game and these values are only a fallback. game_bones is empty until the game's bone names are known (fill it from `vroidbh inspect-game` output).",
+  "height_m": 1.83,
+  "game_hips": null,
+  "game_bones": {}
+}

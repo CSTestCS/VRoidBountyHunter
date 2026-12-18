@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vroidbh"
+version = "0.1.0"
+description = "Use a VRoid (VRM) avatar as the player in the Steam release of Star Wars: Bounty Hunter"
+requires-python = ">=3.9"
+dependencies = ["numpy>=1.22"]
+
+[project.scripts]
+vroidbh = "vroidbh.cli:main"
+
+[tool.setuptools]
+packages = ["vroidbh", "vroidbh.game"]

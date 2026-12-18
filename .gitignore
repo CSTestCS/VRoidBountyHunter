@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+.venv/
+build/
+*.egg-info/
+buny_report.txt
+vroidbh_backup/
+*.vrm
+!tests/**/*.vrm
