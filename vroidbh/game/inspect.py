@@ -57,20 +57,6 @@ def report(path, head=256, sample=1 << 16, max_strings=200):
 
 
 def full_report(game_dir, archives, progress=lambda msg: None):
-    """Everything a format backend needs to be written, as one text report."""
-    from .buny import analyze_archive, analyze_exe, folder_listing
-    game_dir = Path(game_dir)
-    parts = ["vroidbh game report v2", folder_listing(game_dir)]
-    for exe in sorted(game_dir.glob("*.exe")):
-        progress(f"Reading {exe.name}…")
-        parts.append(analyze_exe(exe))
-    for name in archives:
-        p = game_dir / name
-        if p.is_file():
-            progress(f"Reading {name}…")
-            try:
-                parts.append(analyze_archive(p))
-            except Exception as e:  # keep going; the error itself is useful
-                parts.append(f"== {name}: analysis failed: {e!r}")
-            parts.append(report(p))
-    return "\n\n".join(parts)
+    """Everything needed to write the game backend, in one text report."""
+    from .report import build
+    return build(game_dir, archives, progress)

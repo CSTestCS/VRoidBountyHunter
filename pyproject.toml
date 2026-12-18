@@ -7,7 +7,7 @@ name = "vroidbh"
 version = "0.1.0"
 description = "Use a VRoid (VRM) avatar as the player in the Steam release of Star Wars: Bounty Hunter"
 requires-python = ">=3.9"
-dependencies = ["numpy>=1.22"]
+dependencies = ["numpy>=1.22", "zstandard>=0.21", "lz4>=4", "xxhash>=3"]
 
 [project.scripts]
 vroidbh = "vroidbh.cli:main"

@@ -107,6 +107,10 @@ class App:
         self.log.see("end")
         self.log.configure(state="disabled")
 
+    def post(self, text):
+        """say() from a worker thread."""
+        self._results.put((lambda res, err: self.say(text), None, None))
+
     def set_avatar(self, path):
         path = Path(path)
         if path.suffix.lower() != ".vrm" or not path.is_file():
@@ -242,14 +246,14 @@ class App:
         game = self.game
 
         def work():
-            out.write_text(full_report(game, ARCHIVES), encoding="utf-8")
+            out.write_text(full_report(game, ARCHIVES, progress=self.post), encoding="utf-8")
             return out
 
         def done(path):
             self.say(f"Report saved to {path}. Send this file to the mod's author.")
             open_folder(path.parent)
 
-        self.run("Reading the game's data files (this can take a minute)…", work, done)
+        self.run("Reading the game's data files. This can take a few minutes; the window stays usable.", work, done)
 
 
 def main(argv=None):

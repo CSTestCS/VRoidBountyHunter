@@ -30,6 +30,22 @@ None of this is publicly documented for the 2024 release. Known so far:
   they probably use a GPU/BC format or custom header.
 - No loose-file override or mod loader is known. Mods so far patch the archive.
 
+## The game report (v3)
+
+**Create game report…** in the app (or `vroidbh inspect-game`) works out the
+archive layout from the data itself (`vroidbh/game/autobuny.py`): the record
+table, data offset/size columns, file names (string offsets, a folder tree,
+filename hashes, names stored beside the data, or table order) and
+compression (zlib, deflate, gzip, zstd, lz4, lzma, bz2, or Oodle through a
+DLL another installed game ships). It checks the result by decoding files
+named `.dds`/`.png` and checking their signatures. It then decodes the
+player's model, animation-set and animation files in memory and reports
+their structure (`vroidbh/game/blobscan.py`): header words, identifier
+strings, pointer tables, float buffers with stride and ranges, 4x4/4x3
+matrix runs, quaternion keys (float, int16, half), bone-name hashes, index
+buffers and parent-index arrays. The report holds structure and statistics
+only, not file contents.
+
 ## How to help
 
 1. Run `vroidbh inspect-game` and share `buny_report.txt`. It holds the
