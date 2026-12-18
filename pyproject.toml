@@ -12,5 +12,8 @@ dependencies = ["numpy>=1.22"]
 [project.scripts]
 vroidbh = "vroidbh.cli:main"
 
+[project.gui-scripts]
+vroidbh-gui = "vroidbh.gui:main"
+
 [tool.setuptools]
 packages = ["vroidbh", "vroidbh.game"]

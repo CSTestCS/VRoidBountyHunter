@@ -9,7 +9,7 @@ from .game.locate import find_game, ARCHIVES
 from .game.inspect import report
 from .game.backend import get_backend, NoBackend
 
-DEFAULT_PROFILE = Path(__file__).resolve().parent.parent / "profiles" / "jango.json"
+DEFAULT_PROFILE = None  # built-in profile, see vroidbh/profile.py
 
 
 def cmd_prepare(a):
@@ -76,7 +76,7 @@ def main(argv=None):
     s = sub.add_parser("prepare", help="scale a VRM to the player's height and report its rig and physics")
     s.add_argument("vrm"); s.add_argument("-o", "--out", default="build/avatar.vrm")
     s.add_argument("--height", type=float, help="override target height in metres")
-    s.add_argument("--profile", default=str(DEFAULT_PROFILE))
+    s.add_argument("--profile", default=DEFAULT_PROFILE)
     s.set_defaults(func=cmd_prepare)
 
     s = sub.add_parser("inspect-game", help="write a report on the game's archives for format research")
@@ -84,7 +84,7 @@ def main(argv=None):
     s.set_defaults(func=cmd_inspect)
 
     s = sub.add_parser("install", help="put the avatar into the game (needs a format backend)")
-    s.add_argument("vrm"); s.add_argument("--game"); s.add_argument("--profile", default=str(DEFAULT_PROFILE))
+    s.add_argument("vrm"); s.add_argument("--game"); s.add_argument("--profile", default=DEFAULT_PROFILE)
     s.set_defaults(func=cmd_install)
 
     s = sub.add_parser("uninstall", help="restore the original game files")

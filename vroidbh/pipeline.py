@@ -1,17 +1,12 @@
 """Avatar preparation: scale to the target height, then (when the game side is
 available) retarget each player animation and bake spring physics into it."""
-import json
 from pathlib import Path
 
 from .vrm import Vrm
 from .scale import rescale_vrm
 from .retarget import retarget
 from .springbone import bake
-
-
-def load_profile(path):
-    with open(path) as f:
-        return json.load(f)
+from .profile import load_profile  # noqa: F401  (re-exported)
 
 
 def prepare_avatar(vrm_path, out_path, height_m):

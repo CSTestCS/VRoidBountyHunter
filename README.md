@@ -20,31 +20,38 @@ your own installed copy.
 | Uses the player character's animations | Each game clip is retargeted through the VRM humanoid bone map. | Done, tested on synthetic data. Needs the game's animation reader |
 | Keeps the avatar's physics | VRM spring bones (hair, skirts, accessories) and their colliders are simulated to the VRM 1.0 spec against every retargeted clip, root motion included. The result is baked in as ordinary bone keys, because the game engine can't run VRM physics. | Done, tested |
 | Height matches the player character, not the avatar | The whole avatar is scaled uniformly to the target height, including the mesh, skeleton, skin bind matrices, morph targets, collider sizes and spring hit radii. | Done, tested. Defaults to 1.83 m; once a reader exists, the height is measured from the game |
-| Easy install | `install.bat`, then drag your `.vrm` onto `VRoid Bounty Hunter.bat` | Done |
+| Easy install | One `.exe` with buttons, nothing else to install | Done |
 | Writes into the game, with backup and uninstall | `install` / `uninstall` | **Blocked on format research** |
 
 Supports VRM 0.x (VRoid Studio 1.x exports) and VRM 1.0.
 
 ## Install (Windows)
 
-1. Install [Python 3.9+](https://www.python.org/downloads/) and tick **Add to PATH**.
-2. Double-click `install.bat`.
-3. Drag your `.vrm` onto `VRoid Bounty Hunter.bat`.
+1. Download **VRoid Bounty Hunter.exe** from this repository's
+   [Releases](../../releases) page.
+2. Double-click it. There's nothing else to install, and no command prompt
+   is needed. You can also drop a `.vrm` file onto the `.exe` to start with
+   that avatar already chosen.
+3. Press **Choose avatar…**. The game is found through Steam automatically,
+   or press **Change…** and pick its folder.
+4. Press **Put avatar in game**. **Restore original game** undoes it.
 
-Step 3 currently writes `build\avatar.vrm`, your avatar scaled to the player's
-height with physics data intact, and then reports that the game step is not
-available yet.
+Windows may say it "protected your PC" because the app isn't code-signed.
+Press **More info**, then **Run anyway**.
 
-## Commands
+Until the game's formats can be read, **Put avatar in game** explains that
+it can't yet and offers **Create game report…**, which saves a report to
+`Documents\VRoid Bounty Hunter`. **Save game-ready avatar…** already works:
+it writes your avatar scaled to the player's height with its physics kept.
+
+## Command line (optional, for developers)
 
 ```
 vroidbh prepare avatar.vrm [-o build/avatar.vrm] [--height 1.83]
-vroidbh inspect-game [--game <folder>]    # writes buny_report.txt for format research
+vroidbh inspect-game [--game <folder>]
 vroidbh install avatar.vrm [--game <folder>]
 vroidbh uninstall [--game <folder>]
 ```
-
-The game folder is found automatically from Steam's library list. If it isn't, pass `--game`.
 
 ## Limits of baked physics
 
