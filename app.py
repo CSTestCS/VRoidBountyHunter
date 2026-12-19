@@ -20,16 +20,7 @@ def main():
         from vroidbh.game import install as inst
         stats, skipped = inst.install(sys.argv[2], sys.argv[3])
         msg = inst.restore(sys.argv[2])
-        # The mesh simplifier is only used for large avatars; check it is in the package.
-        import numpy as np
-        from vroidbh.game.convert import _decimate
-        g = np.array([[x, y, 0.0] for y in range(12) for x in range(12)])
-        t = np.array([[i * 12 + j, i * 12 + j + 1, i * 12 + j + 12] for i in range(11) for j in range(11)]
-                     + [[i * 12 + j + 1, i * 12 + j + 13, i * 12 + j + 12] for i in range(11) for j in range(11)])
-        v = {"pos": g, "nrm": g, "uv": g[:, :2], "bones": np.zeros((144, 4), int), "weights": np.ones((144, 4))}
-        decimated = len(_decimate(v, t, 60)[1])
-        Path(sys.argv[4]).write_text(json.dumps({"stats": stats, "skipped": skipped, "restore": msg,
-                                                 "decimated_triangles": decimated}),
+        Path(sys.argv[4]).write_text(json.dumps({"stats": stats, "skipped": skipped, "restore": msg}),
                                      encoding="utf-8")
         return
     from vroidbh.gui import main as gui_main

@@ -121,9 +121,14 @@ changes between the two versions didn't move the crash, which points at the
 player actor not being created from the new files. The engine's limits aren't
 written down anywhere, so since 0.2.3 the installer reads every skinned
 model and animation clip in the player's own archives. It keeps the avatar
-within the largest counts found there: bones per model, tracks per clip,
-mesh pieces per model, and vertices and triangles per piece. If the avatar
-has more triangles than fit, it is simplified (quadric edge collapse); each
-remaining vertex keeps its own UV and skin weights.
+within the largest bone count, tracks per clip and vertices and triangles per
+mesh piece found there. The avatar is never simplified.
+0.2.3 crashed at the same place too. Since 0.2.4 the app finds out what the
+game accepts, one level at a time, asking the player after each one whether
+the game reached gameplay: the avatar with Jango's own animations, then
+animations fitted to the avatar, then physics. It keeps the most complete
+level that works. If the first level crashes, it writes Jango's own model
+back unchanged, to tell a problem with the avatar's model from a problem in
+how files are written into the archives.
 When an avatar is installed, the app also copies Windows' crash records for
 TangoPC.exe into its log.

@@ -291,7 +291,6 @@ def test_avatar_stays_inside_the_games_limits(tmp_path):
     env = stats["game_limits"]
     assert env["bones"] == 67 and env["tracks"] == 120
     assert stats["bones"] <= env["bones"]
-    assert stats["meshes"] <= env["meshes"]
     a = Archive(game / "data_1.buny")
     m = sm.read(a.read(a.find(sg.J + "jango_bf.bin"))[1])
     a.close()
@@ -308,20 +307,34 @@ def test_no_room_for_bones_means_no_physics_bones(tmp_path, monkeypatch):
     inst.restore(game)
 
 
-def test_decimate_keeps_attributes():
-    from vroidbh.game.convert import _decimate
-    n = 40
-    u, v = np.meshgrid(np.linspace(0, 1, n), np.linspace(0, 1, n))
-    pos = np.stack([u.ravel(), v.ravel(), 0.05 * np.sin(6 * u.ravel())], 1)
-    tris = []
-    for i in range(n - 1):
-        for j in range(n - 1):
-            a = i * n + j
-            tris += [[a, a + 1, a + n], [a + 1, a + n + 1, a + n]]
-    tris = np.array(tris)
-    verts = {"pos": pos, "nrm": np.tile([0, 0, 1.0], (len(pos), 1)), "uv": pos[:, :2].copy(),
-             "bones": np.tile([1, 0, 0, 0], (len(pos), 1)), "weights": np.tile([1.0, 0, 0, 0], (len(pos), 1))}
-    out, t = _decimate(verts, tris, 500)
-    assert len(t) <= 600 and t.max() < len(out["pos"])
-    # Each kept vertex is an original one, with its own UV.
-    assert np.allclose(out["uv"], out["pos"][:, :2])
+@pytest.mark.parametrize("stage", ["jango", "model", "anims", "full"])
+def test_install_stages(tmp_path, stage):
+    game = sg.build_game(tmp_path / "game")
+    before = {p.name: p.read_bytes() for p in game.glob("*.buny")}
+    stats, _ = inst.install(game, make_humanoid(tmp_path / "a.vrm"), Options(), stage=stage)
+    a = Archive(game / "data_1.buny")
+    m_bytes = a.read(a.find(sg.J + "jango_bf.bin"))[1]
+    tex = a.read(a.find(sg.J + "textures/jangomap_rgba.dds"))[1]
+    a.close()
+    b = Archive(game / "data.buny")
+    clip = sa.read(b.read(b.find(sg.J + "animations/jango_leanleft.abin"))[1])
+    clip_raw = b.read(b.find(sg.J + "animations/jango_leanleft.abin"))[1]
+    b.close()
+    if stage == "jango":
+        assert sm.check_round_trip(m_bytes) is None and len(sm.read(m_bytes).bones) == 47
+        assert tex == sg.bc7()
+        assert clip_raw == sg.game_files(False)[6][1]
+    else:
+        m = sm.read(m_bytes)
+        assert m.meshes[0].material.tex == "jangomap_rgba.tga"
+        assert stats["stage"] == stage
+        if stage == "model":
+            assert len(m.bones) == 47 and stats["animations"] == 0
+            assert clip_raw == sg.game_files(False)[6][1]
+        elif stage == "anims":
+            assert len(m.bones) == 47 and stats["animations"] == 4
+            assert not any(t.bone == "Hair1" for t in clip.tracks)
+        else:
+            assert len(m.bones) == 50 and any(t.bone == "Hair1" for t in clip.tracks)
+    inst.restore(game)
+    assert {p.name: p.read_bytes() for p in game.glob("*.buny")} == before

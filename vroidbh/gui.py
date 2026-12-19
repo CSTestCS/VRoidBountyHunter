@@ -85,6 +85,18 @@ class App:
         self.report_btn = ttk.Button(bf, text="Create game report…", command=self.make_report)
         self.report_btn.grid(row=1, column=1, sticky="ew", padx=12, pady=(8, 0))
 
+        # Shown while the app is finding out what the game accepts.
+        self.check_frame = ttk.Frame(f)
+        self.check_frame.grid(row=5, column=0, columnspan=3, sticky="ew", padx=12, pady=(4, 8))
+        self.check_frame.columnconfigure((0, 1), weight=1)
+        self.check_lbl = ttk.Label(self.check_frame, text="", wraplength=520, font=("", 10, "bold"))
+        self.check_lbl.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 6))
+        self.ok_btn = ttk.Button(self.check_frame, text="It worked in game", command=lambda: self.answer(True))
+        self.ok_btn.grid(row=1, column=0, sticky="ew", padx=(0, 6), ipady=4)
+        self.crash_btn = ttk.Button(self.check_frame, text="The game crashed", command=lambda: self.answer(False))
+        self.crash_btn.grid(row=1, column=1, sticky="ew", padx=(6, 0), ipady=4)
+        self.check_frame.grid_remove()
+
         self.log = tk.Text(f, height=10, wrap="word", state="disabled", relief="flat", background="#f4f4f4")
         self.log.grid(row=4, column=0, columnspan=3, sticky="nsew", padx=12, pady=(12, 4))
         f.rowconfigure(4, weight=1)
@@ -94,7 +106,12 @@ class App:
         if avatar:
             self.set_avatar(avatar)
         self._poll()
-        self.root.after(300, self.check_for_crash)
+        self.check = self._load_check()
+        if self.check and self.check.get("pending") and self.game and inst.installed(self.game):
+            self._ask_about(self.check["pending"])
+        else:
+            self.check = None
+            self.root.after(300, self.check_for_crash)
 
     def _poll(self):
         # Tk isn't thread-safe: workers post results here and the UI thread picks them up.
@@ -262,34 +279,148 @@ class App:
     def options(self):
         return Options(physics=bool(self.physics.get()), flip_v=bool(self.flip.get()))
 
+    # ---- putting the avatar in, one level at a time -------------------
+    #
+    # The game crashed on entering gameplay and doesn't say why, so the app
+    # finds out what it accepts: the avatar with Jango's own animations first,
+    # then animations fitted to the avatar, then physics. Each level is
+    # tried once in game; the most complete one that works is kept.
+
+    STAGE_TEXT = {
+        "model": "your avatar, with Jango's animations left as they are",
+        "anims": "your avatar, with Jango's animations fitted to its proportions",
+        "full": "your avatar, with fitted animations and hair and clothing physics",
+        "jango": "a test: Jango's own model written back unchanged (he will look like Jango)",
+    }
+
+    def _check_path(self):
+        return OUT_DIR / "check.json"
+
+    def _load_check(self):
+        try:
+            import json
+            return json.loads(self._check_path().read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+
+    def _save_check(self):
+        import json
+        OUT_DIR.mkdir(parents=True, exist_ok=True)
+        if self.check:
+            self._check_path().write_text(json.dumps(self.check, indent=1), encoding="utf-8")
+        else:
+            try:
+                self._check_path().unlink()
+            except OSError:
+                pass
+
     def install(self):
         if not (self.need_avatar() and self.need_game()):
             return
-        game, avatar, opts = self.game, self.avatar, self.options()
-        if inst.installed(game):
-            if not messagebox.askyesno(TITLE, "An avatar is already in the game. Replace it with "
-                                              f"“{avatar.name}”?"):
-                return
+        if inst.installed(self.game) and not messagebox.askyesno(
+                TITLE, f"An avatar is already in the game. Replace it with “{self.avatar.name}”?"):
+            return
+        self.check = {"avatar": str(self.avatar), "physics": bool(self.physics.get()),
+                      "flip": bool(self.flip.get()), "results": {}, "pending": None}
+        self.say("The app will try your avatar in a few steps, simplest first, and keep the most "
+                 "complete one that works in game. After each step, start the game, load into gameplay, "
+                 "then come back here and say how it went.")
+        self._install_stage("model")
+
+    def _install_stage(self, stage, final=False):
+        game, avatar = self.game, Path(self.check["avatar"])
+        opts = Options(physics=self.check["physics"], flip_v=self.check["flip"])
 
         def work():
             if inst.installed(game):
                 self.post(inst.restore(game, progress=self.post))
-            return inst.install(game, avatar, opts, progress=self.post)
+            return inst.install(game, avatar, opts, progress=self.post, stage=stage)
 
         def done(res):
             stats, skipped = res
-            self.say(f"Done: {stats['bones']} bones ({stats['spring_bones']} for physics), "
-                     f"{stats['triangles']} triangles in {stats['meshes']} parts, "
-                     f"{stats['animations']} animations updated. Height {stats['jango_height_m']} m "
-                     f"(your avatar was {stats['avatar_height_before_m']} m).")
+            if stage != "jango":
+                self.say(f"Installed {self.STAGE_TEXT[stage]}: {stats['bones']} bones "
+                         f"({stats['spring_bones']} for physics), {stats['triangles']} triangles in "
+                         f"{stats['meshes']} parts, {stats['animations']} animations changed.")
             if skipped:
                 self.say(f"{len(skipped)} animation(s) were left as they were: " + "; ".join(skipped[:5]))
-            self.say("Start the game from Steam. “Restore original game” takes the avatar out again.")
-            messagebox.showinfo(TITLE, "Your avatar is in the game. Start it from Steam.\n\n"
-                                       "If anything looks wrong, press “Restore original game”.")
+            if final:
+                self.check = None
+                self._save_check()
+                self.check_frame.grid_remove()
+                self.say("Done. Start the game from Steam. “Restore original game” takes the avatar out again.")
+                messagebox.showinfo(TITLE, f"In the game now: {self.STAGE_TEXT[stage]}.")
+                return
+            self.check["pending"] = stage
+            self.check["installed_at"] = __import__("time").time()
+            self._save_check()
+            self._ask_about(stage)
 
-        self.run("Putting your avatar in the game. This takes a few minutes; the window stays usable.",
-                 work, done)
+        self.run(f"Installing {self.STAGE_TEXT[stage]}. This takes a few minutes…", work, done)
+
+    def _ask_about(self, stage):
+        n = {"model": 1, "anims": 2, "full": 3, "jango": 2}[stage]
+        self.check_lbl.configure(text=f"Step {n}: {self.STAGE_TEXT[stage]}.\nStart the game from Steam and "
+                                      "load into gameplay, then come back and press one of these:")
+        self.check_frame.grid()
+        self.say(f"Step {n} is in the game. Start it from Steam, load into gameplay, then come back here.")
+        self.write_log()
+
+    def answer(self, worked):
+        if self.busy or not self.check or not self.check.get("pending"):
+            return
+        stage = self.check["pending"]
+        self.check["results"][stage] = "worked" if worked else "crashed"
+        self.check["pending"] = None
+        self._save_check()
+        self.check_frame.grid_remove()
+        self.say(f"Step result: {self.STAGE_TEXT[stage]} – {'worked' if worked else 'crashed'}.")
+        if not worked:   # keep the crash details next to the result
+            try:
+                from .game.crashinfo import collect
+                details = collect(self.game)
+                if details:
+                    self.history.append(details)
+            except Exception:  # noqa: BLE001
+                pass
+        physics = self.check["physics"]
+        nxt, final = None, None
+        if stage == "model":
+            nxt = "anims" if worked else "jango"
+        elif stage == "anims":
+            if worked:
+                nxt, final = ("full", None) if physics else (None, "anims")
+            else:
+                final = "model"
+        elif stage == "full":
+            final = "full" if worked else "anims"
+        elif stage == "jango":
+            final = "none"
+        self.write_log()
+        if nxt:
+            self._install_stage(nxt)
+        elif final == "full":
+            self.check = None
+            self._save_check()
+            self.say("Everything works: your avatar, fitted animations and physics are in the game.")
+            self.write_log()
+            messagebox.showinfo(TITLE, "Your avatar is in the game with physics. Enjoy!")
+        elif final == "none":
+            res = self.check["results"]
+            why = ("the game accepted Jango's own files written back, so it refuses something in the avatar's "
+                   "model" if res.get("jango") == "worked" else
+                   "the game crashed even with Jango's own files written back, so it refuses the way files "
+                   "are written into its archives")
+            self.say(f"Nothing worked: {why}. The original game is being restored.")
+            self.check = None
+            self._save_check()
+            self.run("Restoring the original game files…", lambda: inst.restore(self.game, progress=self.post),
+                     lambda msg: (self.say(msg), messagebox.showinfo(
+                         TITLE, "The game is back to normal. Please send the log "
+                                "(Documents\\VRoid Bounty Hunter\\install log.txt): it now says exactly "
+                                "which part the game refuses.")))
+        else:
+            self._install_stage(final, final=True)
 
     def restore(self):
         if not self.need_game():

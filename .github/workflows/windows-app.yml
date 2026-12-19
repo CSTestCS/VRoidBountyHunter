@@ -19,7 +19,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install dependencies
-        run: python -m pip install numpy zstandard lz4 xxhash pillow fast-simplification pyinstaller pytest
+        run: python -m pip install numpy zstandard lz4 xxhash pillow pyinstaller pytest
 
       - name: Test
         run: python -m pytest -q
@@ -28,7 +28,7 @@ jobs:
         run: >
           pyinstaller --noconfirm --onefile --windowed
           --name "VRoid Bounty Hunter"
-          --collect-all zstandard --collect-all lz4 --collect-all xxhash --collect-submodules PIL --collect-all fast_simplification
+          --collect-all zstandard --collect-all lz4 --collect-all xxhash --collect-submodules PIL
           app.py
 
       - name: Smoke-test the exe starts
@@ -63,7 +63,7 @@ jobs:
           $p = Start-Process -FilePath "dist\VRoid Bounty Hunter.exe" -ArgumentList "--install-test","installtest\game","installtest\a.vrm","installtest\log.json" -PassThru -Wait
           if (-not (Test-Path installtest\log.json)) { throw "install test wrote nothing (exit $($p.ExitCode))" }
           $log = Get-Content installtest\log.json -Raw | ConvertFrom-Json
-          if ($log.stats.animations -ne 4 -or $log.stats.spring_bones -ne 3 -or $log.decimated_triangles -gt 100 -or $log.decimated_triangles -lt 10) { throw "unexpected result: $($log | ConvertTo-Json -Depth 4)" }
+          if ($log.stats.animations -ne 4 -or $log.stats.spring_bones -ne 3) { throw "unexpected result: $($log | ConvertTo-Json -Depth 4)" }
           $after = (Get-FileHash installtest\game\data.buny).Hash + (Get-FileHash installtest\game\data_1.buny).Hash
           if ($before -ne $after) { throw "restore didn't give back the original archives" }
           Write-Host "packaged install/restore OK: $($log | ConvertTo-Json -Depth 4)"

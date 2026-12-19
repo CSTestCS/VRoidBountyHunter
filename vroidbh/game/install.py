@@ -181,8 +181,19 @@ def game_envelope(arcs, progress=lambda m: None):
     return env
 
 
-def prepare(game_dir, vrm, opts=None, progress=lambda m: None):
-    """Do all the work that can fail, without writing anything. Returns a plan."""
+# Levels for finding what the game accepts, simplest first. "jango" writes
+# Jango's own model and texture back unchanged, to test the writing itself.
+STAGES = ("jango", "model", "anims", "full")
+
+
+def prepare(game_dir, vrm, opts=None, progress=lambda m: None, stage="full"):
+    """Do all the work that can fail, without writing anything. Returns a plan.
+
+    stage: "full" (avatar, fitted animations, physics), "anims" (avatar and
+    fitted animations, no physics), "model" (avatar only, Jango's animations
+    untouched) or "jango" (Jango's own model and texture written back)."""
+    if stage not in STAGES:
+        raise ValueError(f"unknown stage {stage}")
     opts = dataclasses.replace(opts) if opts else Options()
     arcs = _archives(game_dir)
     try:
@@ -234,6 +245,21 @@ def prepare(game_dir, vrm, opts=None, progress=lambda m: None):
             raise InstallError(f"Jango's texture is {tw}x{th}; expected a square power of two. Nothing was changed.")
         opts.atlas_size = tw
 
+        tex_targets = [t for rel in TEXTURES for t in _targets(arcs, rel)]
+        if stage == "jango":
+            writes = []
+            for m, lst in model_targets.items():
+                for a, e in lst:
+                    raw = sbh_model.write(sbh_model.read(a.read(e)[1]))
+                    writes.append((a, e, ZSTD_BLOCKS, encode_blocks(raw, ZSTD_BLOCKS), len(raw)))
+            for a, e in tex_targets:
+                raw = a.read(e)[1]
+                writes.append((a, e, 0, raw, len(raw)))
+            stats = {"stage": stage, "bytes_added": sum(len(w[3]) for w in writes)}
+            return {"writes": writes, "stats": stats, "skipped": [], "archives": {a.path.name: a for a in arcs}}
+        if stage != "full":
+            opts.physics = False
+
         env = game_envelope(arcs, progress)
         jango_tracks = 0
         for a in arcs:
@@ -250,10 +276,9 @@ def prepare(game_dir, vrm, opts=None, progress=lambda m: None):
                 room = min(room, max(0, env["tracks"] - jango_tracks))
             opts.max_bones = min(opts.max_bones, len(jango.bones) + room)
         if env["meshes"]:
-            opts.max_meshes = env["meshes"]
             opts.max_tris_mesh = min(0xFFFF // 3, max(env["tris_mesh"], 1))
             opts.max_verts_mesh = min(0xFFFF, max(env["verts_mesh"], 3))
-        progress(f"The game's characters use at most {env['bones']} bones, {env['meshes']} mesh pieces of "
+        progress(f"The game's characters use at most {env['bones']} bones, mesh pieces of up to "
                  f"{env['verts_mesh']} vertices, and {env['tracks']} animation tracks; your avatar will stay "
                  f"inside that ({opts.max_bones - len(jango.bones)} bones for physics).")
 
@@ -277,7 +302,7 @@ def prepare(game_dir, vrm, opts=None, progress=lambda m: None):
         for a in arcs:
             for e in a.entries:
                 n = e.name.lower().replace("\\", "/")
-                if n.startswith(ANIMS) and n.endswith(".abin"):
+                if n.startswith(ANIMS) and n.endswith(".abin") and stage != "model":
                     anim_entries.append((a, e))
         baker = Baker(conv.model, conv.rig, len(jango.bones))
         new_anims, skipped = [], []
@@ -288,7 +313,7 @@ def prepare(game_dir, vrm, opts=None, progress=lambda m: None):
             try:
                 _, data = a.read(e)
                 clip = sbh_anim.read(data)
-                rot = baker.bake(clip, conv.translation_scale)
+                rot = baker.bake(clip, conv.translation_scale) if stage == "full" else {}
                 out = sbh_anim.patch(clip, conv.translation_scale, rot)
                 again = sbh_anim.read(out)
                 if len(again.tracks) != len(clip.tracks) + len(rot) - sum(
@@ -311,7 +336,7 @@ def prepare(game_dir, vrm, opts=None, progress=lambda m: None):
         for a, e, out in new_anims:
             writes.append((a, e, ZSTD_BLOCKS, encode_blocks(out, ZSTD_BLOCKS), len(out)))
         total = sum(len(w[3]) for w in writes)
-        stats = dict(conv.stats, game_limits=env, skin_lead=lead_rule, models_left_unchanged=model_notes, jango_height_m=round(height, 3), avatar_height_before_m=round(before, 3),
+        stats = dict(conv.stats, stage=stage, game_limits=env, skin_lead=lead_rule, models_left_unchanged=model_notes, jango_height_m=round(height, 3), avatar_height_before_m=round(before, 3),
                      animations=len(new_anims), animations_skipped=len(skipped),
                      bake_seconds=round(time.time() - t0, 1), bytes_added=total)
         return {"writes": writes, "stats": stats, "skipped": skipped,
@@ -404,8 +429,8 @@ def _free_space(path):
         return None
 
 
-def install(game_dir, vrm_path, opts=None, progress=lambda m: None):
+def install(game_dir, vrm_path, opts=None, progress=lambda m: None, stage="full"):
     from ..vrm import Vrm
     vrm = Vrm.load(vrm_path)
-    plan = prepare(game_dir, vrm, opts, progress)
+    plan = prepare(game_dir, vrm, opts, progress, stage)
     return apply(game_dir, plan, progress), plan["skipped"]

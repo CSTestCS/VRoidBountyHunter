@@ -80,7 +80,6 @@ class Options:
     flip_v: bool = False          # flip texture rows (if it shows scrambled in game)
     atlas_size: int = 2048        # the size of the game texture it replaces
     # Limits taken from the game's own models (install.game_envelope); None = module defaults.
-    max_meshes: int = None
     max_tris_mesh: int = None
     max_verts_mesh: int = None
     bone_names: dict = field(default_factory=dict)
@@ -288,19 +287,7 @@ def convert(vrm, jango, opts=None, progress=lambda m: None):
     verts, tris, atlas, astats = _gather_meshes(vrm, vsk, vrest, pose_world, gidx, R, opts)
     max_t = opts.max_tris_mesh or MAX_TRIS
     max_v = opts.max_verts_mesh or MAX_VERTS
-    astats["triangles_before_simplifying"] = int(len(tris))
-    if opts.max_meshes:
-        # Room for the pieces the game allows, with a margin for uneven cuts.
-        budget = int(opts.max_meshes * min(max_t, max_v * 1.2) * 0.85)
-        for _ in range(6):
-            if len(tris) <= budget:
-                break
-            progress(f"Simplifying the avatar's mesh to fit the game ({len(tris)} → {budget} triangles)…")
-            verts, tris = _decimate(verts, tris, budget)
     meshes = _split_meshes(verts, tris, jango, mirrored, max_t, max_v)
-    if opts.max_meshes and len(meshes) > opts.max_meshes:
-        raise ValueError(f"the avatar needs {len(meshes)} mesh pieces; the game's models have at most "
-                         f"{opts.max_meshes}")
 
     model = sm.Model(jango.flags, jango.root.copy(), bones, meshes, jango.count_extra, jango.runtime,
                      [b"\0" * sm.RT_REC] * len(meshes))
@@ -563,38 +550,6 @@ def _winding_sign(pos, idx, nrm):
     face = np.cross(b - a, c - a)
     vn = nrm[idx[:, 0]] + nrm[idx[:, 1]] + nrm[idx[:, 2]]
     return float(np.sign(np.sum(np.einsum("ij,ij->i", face, vn))))
-
-
-def _decimate(verts, tris, target):
-    """Quadric simplification to about `target` triangles; each kept vertex
-    keeps its own UV, normal and skin weights."""
-    import fast_simplification as fs
-    pos = np.ascontiguousarray(verts["pos"], np.float64)
-    t = np.ascontiguousarray(tris, np.int32)
-    _, _, collapses = fs.simplify(pos, t, target_count=int(target), return_collapses=True)
-    _, new_tris, mapping = fs.replay_simplification(pos, t, collapses)
-    mapping = np.asarray(mapping)
-    # The surviving original vertex of each new vertex: the one a collapse kept.
-    survivor = np.full(int(mapping.max()) + 1, -1, np.int64)
-    kept = np.ones(len(pos), bool)
-    if len(collapses):
-        kept[np.asarray(collapses)[:, 1]] = False
-    idx = np.nonzero(kept)[0]
-    survivor[mapping[idx]] = idx
-    missing = survivor < 0
-    if missing.any():   # fall back to any original vertex that maps there
-        first = np.full(len(survivor), -1, np.int64)
-        first[mapping[::-1]] = np.arange(len(mapping))[::-1]
-        survivor[missing] = first[missing]
-    new_tris = np.asarray(new_tris, np.int64)
-    new_tris = new_tris[(new_tris[:, 0] != new_tris[:, 1]) & (new_tris[:, 1] != new_tris[:, 2])
-                        & (new_tris[:, 0] != new_tris[:, 2])]
-    used = np.unique(new_tris)
-    remap = np.full(len(survivor), -1, np.int64)
-    remap[used] = np.arange(len(used))
-    src = survivor[used]
-    out = {k: np.asarray(v)[src] for k, v in verts.items()}
-    return out, remap[new_tris]
 
 
 def _split_meshes(verts, tris, jango, mirrored, max_tris=None, max_verts=None):
