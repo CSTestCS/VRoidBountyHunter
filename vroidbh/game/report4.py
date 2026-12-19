@@ -3,6 +3,7 @@ maps the player's model, animation-set and animation files.
 
 Falls back to the automatic analysis (report.py) if the format checks fail.
 """
+import struct
 import hashlib
 import re
 import time
@@ -30,6 +31,9 @@ def lookup_block(arc, sample=300):
     out = [f"{arc.path.name} lookup block: {len(blk)} bytes for {n} files "
            f"({(len(blk) - 32) / max(n, 1):.3f} bytes/file after a 32-byte header)",
            "  first 128 bytes:", hexdump(blk[:128], arc.lookup_off),
+           "  as The Forge hash table {reserved, seed, slot count}: "
+           + (" ".join(str(v) for v in struct.unpack_from("<QQQ", blk)) if len(blk) >= 24 else "too short")
+           + f" (slots fit: {(len(blk) - 24) // 8})",
            "  last 64 bytes:", hexdump(blk[-64:], arc.lookup_off + len(blk) - 64)]
     w64 = set(np.frombuffer(blk[:len(blk) // 8 * 8], "<u8").tolist())
     w32 = set(np.frombuffer(blk[:len(blk) // 4 * 4], "<u4").tolist())
@@ -137,7 +141,12 @@ def pick_targets(arcs):
                   if e.name.lower().startswith(JANGO + "animations/") and e.name.lower().endswith(".abin")]
     pref = ("idle", "run", "walk", "breath", "jump", "fire")
     anims.sort(key=lambda t: (not any(p in t[1].name.lower() for p in pref), t[1].usize))
-    for arc, e in anims[:10]:
+    # the preferred clips first, then an even spread over the rest by size,
+    # so short, long, looping and one-off clips are all represented
+    head = anims[:10]
+    rest = sorted(anims[10:], key=lambda t: t[1].usize)
+    step = max(1, len(rest) // 14)
+    for arc, e in head + rest[::step][:14]:
         add(arc, e, "full")
     for arc in order:
         for e in arc.entries:

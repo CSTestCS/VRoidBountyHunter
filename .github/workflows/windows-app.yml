@@ -48,7 +48,7 @@ jobs:
           $p = Start-Process -FilePath "dist\VRoid Bounty Hunter.exe" -ArgumentList "--self-test","selftest","selftest\report.txt" -PassThru -Wait
           if (-not (Test-Path selftest\report.txt)) { throw "no report written (exit $($p.ExitCode))" }
           $r = Get-Content selftest\report.txt -Raw
-          foreach ($want in @("vroidbh game report v4", "type 5: zstd", "texture signature check: {'DDS OK'", "4x4 column-major: 12 found in 1 evenly spaced run", "unit quaternions at stride 4", "structure map", "Jango animation files in total")) {
+          foreach ($want in @("vroidbh game report v4", "type 5: zstd blocks", "texture signature check: {'DDS OK'", "4x4 column-major: 12 found in 1 evenly spaced run", "unit quaternions at stride 4", "structure map", "Jango animation files in total")) {
             if (-not $r.Contains($want)) { throw "report is missing: $want" }
           }
           if ($r.Contains("SECTION FAILED")) { Select-String -Path selftest\report.txt -Pattern "SECTION FAILED" -Context 0,12; throw "a report section failed" }

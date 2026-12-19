@@ -12,7 +12,7 @@ def test_reader(tmp_path):
     e = arc.find(J.upper() + "JANGO_BF.BIN")  # the exe uses upper-case backslash paths
     assert e is not None
     codec, data = arc.read(e)
-    assert codec == "zstd" and data[:4] == b"MDL1"
+    assert codec == "zstd blocks" and data[:4] == b"MDL1"
     stored = arc.find("data/materials/test_decal.dds")
     assert arc.read(stored)[0] == "stored"
 
@@ -27,7 +27,7 @@ def test_report_v4(tmp_path):
     build(tmp_path / "data_1.buny", update=True)
     rep = build_report(tmp_path, ["data.buny", "data_1.buny"])
     assert "SECTION FAILED" not in rep, rep[rep.find("SECTION FAILED"):][:2000]
-    assert "type 5: zstd" in rep
+    assert "type 5: zstd blocks" in rep
     assert "texture signature check: {'DDS OK'" in rep
     assert "fnv1a_64/lower" in rep  # lookup-block hash identified
     # the update archive's copy of the model is the one analysed

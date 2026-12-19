@@ -5,6 +5,7 @@ import struct
 
 import numpy as np
 import zstandard
+from vroidbh.game.buny_format import encode_blocks
 
 from vroidbh.game.buny_format import MAGIC, REC
 from vroidbh.game.hashes import fnv1a_64
@@ -46,7 +47,7 @@ def build(path, update=False, corrupt=False):
     recs = []
     pos = names_off + len(names)
     for (name, blob, comp), (no, nl) in zip(fs, noffs):
-        stored = zstandard.ZstdCompressor().compress(blob) if comp == 5 else blob
+        stored = encode_blocks(blob, comp, block_size=4096) if comp in (3, 5) else blob
         recs.append(REC.pack(comp, len(blob), no, nl, pos, len(stored)))
         data += stored
         pos += len(stored)

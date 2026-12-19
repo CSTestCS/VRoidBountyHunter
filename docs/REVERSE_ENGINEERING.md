@@ -85,3 +85,25 @@ only, not file contents.
 
 Retargeting, height matching and physics baking then run as they are. They
 work on the format-neutral `Skeleton` / `Animation` types in `vroidbh/skeleton.py`.
+
+## Compressed files (formats 3 and 5): The Forge block format
+
+The game's archives are The Forge "Buny" archives (magic `BunyArchTheForge`).
+The Forge is open source (Apache 2.0), and its `IFileSystem.h` defines the
+layout. Record format 0 is raw, 3 is LZ4 blocks and 5 is Zstandard blocks.
+A block-format file's stored data is:
+
+| offset | type | meaning |
+|---|---|---|
+| 0 | u64 | block size (uncompressed), e.g. 262144 |
+| 8 | u64 | size of the last block (uncompressed) |
+| 16 | u64 | block count |
+| 24 | u64 × count | block pointers |
+
+Pointer bits: bit 0 = compressed; bits 1–40 = offset from the end of the
+pointer table; bits 41–63 = stored size − 1. A compressed block is one
+Zstandard frame (5) or one raw LZ4 block (3). An uncompressed block is
+stored as-is. Measured on `jango_bf.bin`: 2 blocks of 262144 + 27688 =
+289832 bytes, matching the record's size field.
+
+`vroidbh/game/buny_format.py` has `decode_blocks` and `encode_blocks`.
