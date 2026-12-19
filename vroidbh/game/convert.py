@@ -18,8 +18,14 @@ import numpy as np
 from ..mathutil import qfrom_to, qmul, qinv, qrot, mat_to_quat, trs_matrix
 from . import sbh_model as sm
 
-TEXTURE = "JangoFett_Head.tga"   # plain diffuse material (no .mat file, no reflection map)
-MAX_TRIS = 0xFFFF // 3
+# Jango's gameplay models use jangomap_rgba (2048x2048 BC7); it is loaded in
+# every level he appears in, so the avatar's atlas replaces it and the meshes
+# use the plain diffuse material type (1) on it.
+TEXTURE = "jangomap_rgba.tga"
+# Per-mesh sizes stay inside what the game's own Jango models use
+# (largest: 5167 vertices, 6500 triangles in jango.bin).
+MAX_TRIS = 6500
+MAX_VERTS = 5000
 
 # VRM humanoid bone -> game bone whose position it gives, per side.
 _SIDES = {"right": "R", "left": "L"}
@@ -72,7 +78,7 @@ class Options:
     max_bones: int = 120          # total bones in the model, Jango's included
     physics: bool = True
     flip_v: bool = False          # flip texture rows (if it shows scrambled in game)
-    atlas_size: int = 0           # 0 = choose 2048 or 4096
+    atlas_size: int = 2048        # the size of the game texture it replaces
     bone_names: dict = field(default_factory=dict)
 
 
@@ -575,7 +581,7 @@ def _split_meshes(verts, tris, jango, mirrored):
         chunk, used = [], {}
         for t in tris[start:]:
             new = [x for x in t if x not in used]
-            if len(chunk) >= MAX_TRIS or len(used) + len(set(new)) > 0xFFFF:
+            if len(chunk) >= MAX_TRIS or len(used) + len(set(new)) > MAX_VERTS:
                 break
             for x in t:
                 if x not in used:
@@ -599,7 +605,7 @@ def _split_meshes(verts, tris, jango, mirrored):
                 cur.runs[-1].count += 1
             else:
                 cur.runs.append(sm.Run(k, 1, wt + (0.0,) * (4 - len(wt))))
-        mat = sm.Material(1, TEXTURE, TEXTURE)
+        mat = sm.Material(1, TEXTURE, "")
         out.append(sm.Mesh(idx, verts["pos"][old].astype(np.float32), verts["uv"][old].astype(np.float32),
                            verts["nrm"][old].astype(np.float32), groups, mat, template.sub_word,
                            template.sub_int, template.slot_tail, (0, 0), True))

@@ -82,8 +82,13 @@ files' records are pointed at it. The Forge's loader reads a file at its
 record's offset with no range check (`FileSystem.c`, `bunyArStreamRead`).
 Names and the hash table are untouched. `vroidbh_install.json` keeps the
 original records and archive sizes, and restoring writes them back and
-truncates. The avatar's texture replaces `jangofett_head(_bf).dds` as an
-RGBA8 sRGB DDS, because that texture's material is plain diffuse.
+truncates. The avatar's texture replaces `jangomap_rgba.dds`, the texture
+Jango's gameplay models use (so it is loaded wherever he appears), as a BC7
+DDS with the original's own header, size and mip count. The meshes use the
+plain diffuse material type (1) on it. (Version 0.2.1 used
+`jangofett_head.dds`, which only the helmet-off cutscene model uses, and the
+game crashed on entering gameplay.) Meshes are cut to at most 5000 vertices
+and 6500 triangles each, inside the sizes of the game's own Jango models.
 
 ## Compressed files (formats 3 and 5): The Forge block format
 

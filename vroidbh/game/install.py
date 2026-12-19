@@ -11,6 +11,7 @@ Every step that could fail happens before the first byte is written:
 reading Jango's files, checking the model writer reproduces them exactly,
 converting the avatar and baking every clip.
 """
+import dataclasses
 import json
 import os
 import struct
@@ -23,13 +24,13 @@ from .buny_format import Archive, REC, encode_blocks, ZSTD_BLOCKS
 from . import sbh_model, sbh_anim
 from .convert import convert, Options
 from .bake import Baker
-from .dds import write_dds
+from .dds import write_dds, write_bc7_dds, read_dds_header, DXGI_BC7_UNORM, DXGI_BC7_UNORM_SRGB
 from .locate import ARCHIVES
 
 MANIFEST = "vroidbh_install.json"
 JANGO = "data/actors/characters/jango/"
 MODELS = ("jango_bf.bin", "jango.bin", "jangowithhead_bf.bin", "jangowithhead.bin")
-TEXTURES = ("textures/jangofett_head_bf.dds", "textures/jangofett_head.dds")
+TEXTURES = ("textures/jangomap_rgba.dds",)   # the texture Jango's gameplay models use
 ANIMS = JANGO + "animations/"
 
 
@@ -115,7 +116,7 @@ def restore(game_dir, progress=lambda m: None):
 
 def prepare(game_dir, vrm, opts=None, progress=lambda m: None):
     """Do all the work that can fail, without writing anything. Returns a plan."""
-    opts = opts or Options()
+    opts = dataclasses.replace(opts) if opts else Options()
     arcs = _archives(game_dir)
     try:
         if installed(game_dir):
@@ -157,6 +158,15 @@ def prepare(game_dir, vrm, opts=None, progress=lambda m: None):
         before = vrm.height()
         rescale_vrm(vrm, height)
 
+        tex_targets = [t for rel in TEXTURES for t in _targets(arcs, rel)]
+        if not tex_targets:
+            raise InstallError("Jango's texture (jangomap_rgba) wasn't found in the game's archives.")
+        _, tex_original = tex_targets[0][0].read(tex_targets[0][1])
+        tw, th, tmips, tfmt = read_dds_header(tex_original)
+        if tw != th or tw & (tw - 1):
+            raise InstallError(f"Jango's texture is {tw}x{th}; expected a square power of two. Nothing was changed.")
+        opts.atlas_size = tw
+
         conv = convert(vrm, jango, opts, progress)
         lead_rule, lead_of = sbh_model.skin_lead_rule(originals)
         for mesh in conv.model.meshes:
@@ -167,10 +177,11 @@ def prepare(game_dir, vrm, opts=None, progress=lambda m: None):
             raise InstallError("The new model didn't read back correctly. Nothing was changed.")
 
         progress("Writing the avatar's texture…")
-        tex_bytes = write_dds(conv.texture)
-        tex_targets = [t for rel in TEXTURES for t in _targets(arcs, rel)]
-        if not tex_targets:
-            raise InstallError("Jango's head texture wasn't found in the game's archives.")
+        # Same size, format and header as the game's own file when it is BC7.
+        if tfmt in (DXGI_BC7_UNORM, DXGI_BC7_UNORM_SRGB):
+            tex_bytes = write_bc7_dds(conv.texture, template=tex_original, srgb=tfmt == DXGI_BC7_UNORM_SRGB)
+        else:
+            tex_bytes = write_dds(conv.texture)
 
         anim_entries = []
         for a in arcs:

@@ -94,6 +94,7 @@ class App:
         if avatar:
             self.set_avatar(avatar)
         self._poll()
+        self.root.after(300, self.check_for_crash)
 
     def _poll(self):
         # Tk isn't thread-safe: workers post results here and the UI thread picks them up.
@@ -104,6 +105,36 @@ class App:
         except queue.Empty:
             pass
         self.root.after(100, self._poll)
+
+    def check_for_crash(self):
+        """With an avatar installed, record what Windows saw of any game crash."""
+        game = self.game
+        if not game or not inst.installed(game):
+            return
+
+        def worker():
+            try:
+                from .game.crashinfo import collect
+                text = collect(game)
+            except Exception:  # noqa: BLE001 - diagnostics must never get in the way
+                text = "Couldn't read crash details:\n" + traceback.format_exc()
+            self._results.put((lambda r, e: shown(text), None, None))
+
+        def shown(text):
+            try:   # keep the last install's log above the crash details
+                old = (OUT_DIR / "install log.txt").read_text(encoding="utf-8")
+                self.history.insert(0, "--- previous log ---\n" + old.strip() + "\n--- this session ---")
+            except OSError:
+                pass
+            if text:
+                self.say("If the game crashed, these details were saved to the log "
+                         "(Documents\\VRoid Bounty Hunter\\install log.txt):")
+                self.history.append(text)
+            else:
+                self.say("No game crash recorded by Windows.")
+            self.write_log()
+
+        threading.Thread(target=worker, daemon=True).start()
 
     # ---- helpers -------------------------------------------------------
     def say(self, text):

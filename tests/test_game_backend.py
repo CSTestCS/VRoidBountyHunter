@@ -109,7 +109,7 @@ def test_convert_keeps_proportions_and_height(tmp_path, version):
     for mesh in m.meshes:
         assert sum(r.count for g in mesh.groups for r in g.runs) == len(mesh.pos)
     back = sm.read(sm.write(m))
-    assert len(back.bones) == 50 and back.meshes[0].material.tex == "JangoFett_Head.tga"
+    assert len(back.bones) == 50 and back.meshes[0].material.tex == "jangomap_rgba.tga"
     assert conv.stats["transparent_triangles_dropped"] > 0
     assert 0.5 < conv.translation_scale["root_joint"] < 2
 
@@ -138,9 +138,9 @@ def test_install_and_restore_round_trip(tmp_path):
     assert inst.installed(game)
     a = Archive(game / "data_1.buny")
     m = sm.read(a.read(a.find(sg.J + "jango_bf.bin"))[1])
-    assert len(m.bones) == 50 and m.meshes[0].material.tex == "JangoFett_Head.tga"
-    tex = a.read(a.find(sg.J + "textures/jangofett_head_bf.dds"))[1]
-    assert read_dds_header(tex)[3] == 29
+    assert len(m.bones) == 50 and m.meshes[0].material.tex == "jangomap_rgba.tga"
+    tex = a.read(a.find(sg.J + "textures/jangomap_rgba.dds"))[1]
+    assert read_dds_header(tex)[3] == 99 and len(tex) == len(sg.bc7())
     a.close()
     b = Archive(game / "data.buny")
     c = sa.read(b.read(b.find(sg.J + "animations/jango_leanleft.abin"))[1])
@@ -269,3 +269,17 @@ def test_mesh_data_offsets_match_the_players_jango_bf():
     skin2, ib2, vb2, nb2, uv2 = struct.unpack_from("<5Q", data, st + 2 * 56)
     assert (vb2 - ib2, uv2 - vb2, nb2 - uv2, skin2 - nb2) == (0x70, 0xf0, 0xa0, 0xf0)
     assert len(data) - 8 - skin2 == 0x46c20 - 0x46bc0
+
+
+def test_meshes_stay_inside_jangos_sizes(tmp_path, monkeypatch):
+    from vroidbh.game import convert as cv
+    monkeypatch.setattr(cv, "MAX_TRIS", 40)
+    monkeypatch.setattr(cv, "MAX_VERTS", 60)
+    vrm = Vrm.load(make_humanoid(tmp_path / "a.vrm"))
+    jango = sm.read(sg.model_bytes())
+    conv = cv.convert(vrm, jango, Options())
+    assert len(conv.model.meshes) > 3
+    for mesh in conv.model.meshes:
+        assert len(mesh.indices) // 3 <= 40 and len(mesh.pos) <= 60
+        assert mesh.material.kind == 1 and mesh.material.tex == "jangomap_rgba.tga" and mesh.material.tex2 == ""
+    assert sm.read(sm.write(conv.model))

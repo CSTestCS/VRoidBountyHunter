@@ -183,12 +183,17 @@ def dds(w=8, h=8):
     return write_dds(np.full((h, w, 4), 128, np.uint8))
 
 
+def bc7(side=256):
+    from vroidbh.game.dds import write_bc7_dds
+    return write_bc7_dds(np.full((side, side, 4), 90, np.uint8))
+
+
 def game_files(update):
     m = model_bytes()
     fs = [("compiledshaders/x.frag", b"// shader\n" * 30, 5)]
     if update:
         fs += [(J + "jango_bf.bin", m, 5), (J + "jangowithhead_bf.bin", sm.write(model(n_meshes=6, seed=1)), 5),
-               (J + "textures/jangofett_head_bf.dds", dds(), 0), (J + "textures/jangofett_head.dds", dds(), 0),
+               (J + "textures/jangofett_head_bf.dds", dds(), 0), (J + "textures/jangomap_rgba.dds", bc7(), 0),
                (J + "animations/jango_run.abin", clip_new(sample_tracks(0.7), 0.7), 5)]
     else:
         fs += [(J + "jango.bin", m, 5), (J + "jangowithhead.bin", sm.write(model(n_meshes=6, seed=1)), 5),
