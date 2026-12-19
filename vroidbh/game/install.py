@@ -128,14 +128,28 @@ def prepare(game_dir, vrm, opts=None, progress=lambda m: None):
         _, base_bytes = base_arc.read(base_e)
         jango = sbh_model.read(base_bytes)
 
+        # Only models the writer reproduces byte for byte are replaced. Jango's
+        # main model must pass; another that fails is left as it is (noted).
+        originals, model_notes = [], []
         for m, lst in model_targets.items():
+            keep = []
             for a, e in lst:
                 _, data = a.read(e)
-                problem = sbh_model.check_round_trip(data)
-                if problem:
+                try:
+                    problem = sbh_model.check_round_trip(data)
+                    if not problem:
+                        originals.append(sbh_model.read(data))
+                except sbh_model.ModelFormatError as err:
+                    problem = str(err)
+                if not problem:
+                    keep.append((a, e))
+                elif a is base_arc and e is base_e:
                     raise InstallError(
                         f"Safety check failed on {m} in {a.path.name}: rewriting the game's own model "
                         f"didn't reproduce it ({problem}). Nothing was changed.")
+                else:
+                    model_notes.append(f"{m} in {a.path.name} left unchanged: {problem}")
+            model_targets[m] = keep
 
         height = jango.height()
         progress(f"Jango is {height:.2f} m tall. Scaling your avatar to match…")
@@ -144,6 +158,9 @@ def prepare(game_dir, vrm, opts=None, progress=lambda m: None):
         rescale_vrm(vrm, height)
 
         conv = convert(vrm, jango, opts, progress)
+        lead_rule, lead_of = sbh_model.skin_lead_rule(originals)
+        for mesh in conv.model.meshes:
+            mesh.skin_lead = lead_of(mesh)
         model_bytes = sbh_model.write(conv.model)
         check = sbh_model.read(model_bytes)
         if len(check.bones) != len(conv.model.bones) or len(check.meshes) != len(conv.model.meshes):
@@ -193,7 +210,7 @@ def prepare(game_dir, vrm, opts=None, progress=lambda m: None):
         for a, e, out in new_anims:
             writes.append((a, e, ZSTD_BLOCKS, encode_blocks(out, ZSTD_BLOCKS), len(out)))
         total = sum(len(w[3]) for w in writes)
-        stats = dict(conv.stats, jango_height_m=round(height, 3), avatar_height_before_m=round(before, 3),
+        stats = dict(conv.stats, skin_lead=lead_rule, models_left_unchanged=model_notes, jango_height_m=round(height, 3), avatar_height_before_m=round(before, 3),
                      animations=len(new_anims), animations_skipped=len(skipped),
                      bake_seconds=round(time.time() - t0, 1), bytes_added=total)
         return {"writes": writes, "stats": stats, "skipped": skipped,

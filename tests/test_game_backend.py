@@ -165,6 +165,20 @@ def test_install_refuses_when_model_check_fails(tmp_path, monkeypatch):
     assert not inst.installed(game)
 
 
+def test_install_skips_a_secondary_model_that_fails_the_check(tmp_path, monkeypatch):
+    game = sg.build_game(tmp_path / "game")
+    real = sm.check_round_trip
+    monkeypatch.setattr(sm, "check_round_trip",
+                        lambda data: "differs" if len(sm.read(data).meshes) == 6 else real(data))
+    stats, _ = inst.install(game, make_humanoid(tmp_path / "a.vrm"), Options())
+    assert len(stats["models_left_unchanged"]) == 2
+    a = Archive(game / "data_1.buny")
+    assert len(sm.read(a.read(a.find(sg.J + "jangowithhead_bf.bin"))[1]).meshes) == 6
+    assert len(sm.read(a.read(a.find(sg.J + "jango_bf.bin"))[1]).bones) == 50
+    a.close()
+    inst.restore(game)
+
+
 def test_collider_pushes_hair_out():
     from vroidbh.game.bake import Baker
     from vroidbh.game.convert import SpringRig
@@ -190,3 +204,68 @@ def test_collider_pushes_hair_out():
     free, blocked = tip_distance([]), tip_distance([0])
     assert free < 0.12 and blocked > free + 0.02  # the sphere pushes the tip outward
 
+
+
+def test_skin_record_matches_the_game_layout():
+    # Measured in the player's jango_bf.bin: the skin record is 16 bytes,
+    # {u32 lead, u32 group count, u64 groups}, and the 24-byte groups follow it.
+    data = sg.model_bytes()
+    m = sm.read(data)
+    streams = struct.unpack_from("<Q", data, 8 + struct.unpack_from("<IiHHQQ", data, 8 + struct.unpack_from(
+        "<QQI", data, 8 + struct.unpack_from("<Q", data, 0x28)[0])[1])[5])[0]
+    lead, count, groups = struct.unpack_from("<IIQ", data, 8 + streams)
+    assert count == len(m.meshes[0].groups) and groups == streams + 16
+    nb, bl, nr, runs = struct.unpack_from("<IQIQ", data, 8 + groups)
+    assert bl == -(-(groups + 24 * count) // 16) * 16 and runs == bl + 16
+
+
+@pytest.mark.parametrize("rule", ["zero", "vertices", "runs", "constant"])
+def test_skin_lead_follows_the_games_files(tmp_path, rule):
+    m = sm.read(sg.model_bytes())
+    for mesh in m.meshes:
+        mesh.skin_lead = 7 if rule == "constant" else sm.SKIN_LEAD_RULES[rule](mesh)
+    back = sm.read(sm.write(m))
+    assert [x.skin_lead for x in back.meshes] == [x.skin_lead for x in m.meshes]
+    name, f = sm.skin_lead_rule([back])
+    assert name == ("constant 7" if rule == "constant" else rule)
+    assert all(f(x) == x.skin_lead for x in back.meshes)
+
+
+def test_install_uses_the_games_skin_lead(tmp_path, monkeypatch):
+    real_model = sg.model
+
+    def model_with_leads(*a, **kw):
+        m = real_model(*a, **kw)
+        for mesh in m.meshes:
+            mesh.skin_lead = len(mesh.pos)
+        return m
+    monkeypatch.setattr(sg, "model", model_with_leads)
+    game = sg.build_game(tmp_path / "game")
+    stats, _ = inst.install(game, make_humanoid(tmp_path / "a.vrm"), Options())
+    assert stats["skin_lead"] == "vertices"
+    a = Archive(game / "data_1.buny")
+    new = sm.read(a.read(a.find(sg.J + "jango_bf.bin"))[1])
+    a.close()
+    assert all(x.skin_lead == len(x.pos) for x in new.meshes)
+
+
+def test_mesh_data_offsets_match_the_players_jango_bf():
+    # Stream pointers read from the player's jango_bf.bin (report v5):
+    # mesh 0 has 16326 indices and 4005 vertices; its skin record sits at
+    # 0x2b140 right after the normals. Mesh 2 (54 indices, 20 vertices, one
+    # run) ends the file at 0x46c20.
+    m = sm.read(sg.model_bytes())
+    def sized(mesh, nidx, nv, groups):
+        mesh.indices = (np.arange(nidx) % nv).astype(np.uint16)
+        mesh.pos = np.zeros((nv, 3), np.float32)
+        mesh.uv = np.zeros((nv, 2), np.float32)
+        mesh.nrm = np.zeros((nv, 3), np.float32)
+        mesh.groups = groups
+    sized(m.meshes[0], 16326, 4005, [sm.Group((1,), [sm.Run(0, 4005, (1, 0, 0, 0))])])
+    sized(m.meshes[2], 54, 20, [sm.Group((6,), [sm.Run(0, 20, (1, 0, 0, 0))])])
+    data = sm.write(m)
+    st = 8 + 0x3900
+    assert struct.unpack_from("<5Q", data, st) == (0x2b140, 0x3d00, 0xbc90, 0x1f580, 0x17850)
+    skin2, ib2, vb2, nb2, uv2 = struct.unpack_from("<5Q", data, st + 2 * 56)
+    assert (vb2 - ib2, uv2 - vb2, nb2 - uv2, skin2 - nb2) == (0x70, 0xf0, 0xa0, 0xf0)
+    assert len(data) - 8 - skin2 == 0x46c20 - 0x46bc0

@@ -20,7 +20,8 @@ counted from byte 8 of the file; every block starts 16-byte aligned):
   materials   meshes x {u32 type, i32 -1 x3, u64 0, char tex[128], char tex2[128]}
   then per mesh: u16 triangle list, float3 positions, float2 uvs,
   float3 normals, skin.
-  skin        {u32 group count, u64 groups}
+  skin        {u32 lead, u32 group count, u64 groups} (16 bytes; see
+              skin_lead_rule for the first word)
               groups x {u32 bone count, u64 bones, u32 run count, u64 runs}
               per group: bones (u64 pointers to bone records), runs
               {u32 first vertex, u32 vertex count, u64 weights}, weights float4
@@ -107,6 +108,7 @@ class Mesh:
     slot_tail: int = 0xFFFF
     stream_tail: tuple = (0, 0)
     has_skin: bool = True
+    skin_lead: int = None     # first word of the skin record; None = fill by rule
 
 
 @dataclass
@@ -219,14 +221,14 @@ def read(data):
         uv = np.frombuffer(d, "<f4", 2 * nvtx, r.at(uv_p, 8 * nvtx, "uvs")).reshape(-1, 2).copy()
         if len(idx) and int(idx.max()) >= nvtx:
             raise ModelFormatError(f"mesh {k}: index {int(idx.max())} >= vertex count {nvtx}")
-        groups = _read_skin(r, skin_p, nbones, bones_p, brec, nvtx, k) if skin_p else []
-        meshes.append(Mesh(idx, pos, uv, nrm, groups, mat, word, sint, slot_tail, (z1, z2), bool(skin_p)))
+        lead, groups = _read_skin(r, skin_p, nbones, bones_p, brec, nvtx, k) if skin_p else (None, [])
+        meshes.append(Mesh(idx, pos, uv, nrm, groups, mat, word, sint, slot_tail, (z1, z2), bool(skin_p), lead))
     return Model(flags, root, bones, meshes, extra, runtime, sub_rt)
 
 
 def _read_skin(r, skin_p, nbones, bones_p, brec, nvtx, k):
     d = r.d
-    ngroups, groups_p = struct.unpack_from("<IQ", d, r.at(skin_p, 12, "skin"))
+    lead, ngroups, groups_p = struct.unpack_from("<IIQ", d, r.at(skin_p, 16, "skin"))
     go = r.at(groups_p, 24 * ngroups, "skin groups")
     groups, covered = [], 0
     for g in range(ngroups):
@@ -252,7 +254,7 @@ def _read_skin(r, skin_p, nbones, bones_p, brec, nvtx, k):
         groups.append(Group(tuple(ids), runs))
     if covered != nvtx:
         raise ModelFormatError(f"mesh {k}: skin covers {covered} of {nvtx} vertices")
-    return groups
+    return lead, groups
 
 
 # ---- writing ------------------------------------------------------------
@@ -379,9 +381,10 @@ def _write_skin(w, m, bones_p, brec, nb):
     covered = sum(r.count for g in m.groups for r in g.runs)
     if covered != len(m.pos):
         raise ModelFormatError(f"skin covers {covered} of {len(m.pos)} vertices")
-    skin = w.put(struct.pack("<IQ", len(m.groups), 0)); w.align()
+    lead = m.skin_lead if m.skin_lead is not None else SKIN_LEAD_RULES["zero"](m)
+    skin = w.put(struct.pack("<IIQ", lead, len(m.groups), 0)); w.align()
     groups_p = w.put(b"\0" * (24 * len(m.groups))); w.align()
-    w.patch(skin, "IQ", len(m.groups), groups_p)
+    w.patch(skin, "IIQ", lead, len(m.groups), groups_p)
     for g, grp in enumerate(m.groups):
         if not 1 <= len(grp.bones) <= 4 or max(grp.bones) >= nb or min(grp.bones) < 0:
             raise ModelFormatError(f"bad skin group bones {grp.bones}")
@@ -396,6 +399,42 @@ def _write_skin(w, m, bones_p, brec, nb):
         w.align()
         w.patch(groups_p + 24 * g, "IQIQ", len(grp.bones), bl, len(grp.runs), runs_p)
     return skin
+
+
+# What the first word of a skin record could count. The game's files decide
+# which one it is (skin_lead_rule); new meshes then get their value the same way.
+SKIN_LEAD_RULES = {
+    "zero": lambda m: 0,
+    "vertices": lambda m: len(m.pos),
+    "groups": lambda m: len(m.groups),
+    "runs": lambda m: sum(len(g.runs) for g in m.groups),
+    "indices": lambda m: len(m.indices),
+    "triangles": lambda m: len(m.indices) // 3,
+    "group bones": lambda m: sum(len(g.bones) for g in m.groups),
+    "distinct bones": lambda m: len({b for g in m.groups for b in g.bones}),
+    "max group bones": lambda m: max((len(g.bones) for g in m.groups), default=0),
+    "group bytes": lambda m: 24 * len(m.groups),
+}
+
+
+def skin_lead_rule(models):
+    """Find the rule that gives the skin records' first word in the game's models.
+
+    Returns (name, function). A constant shared by every mesh counts as a rule.
+    Falls back to the most common value when nothing fits (name starts with "?").
+    """
+    meshes = [m for mod in models for m in mod.meshes if m.has_skin and m.skin_lead is not None]
+    if not meshes:
+        return "zero", SKIN_LEAD_RULES["zero"]
+    for name, f in SKIN_LEAD_RULES.items():
+        if all(f(m) == m.skin_lead for m in meshes):
+            return name, f
+    leads = [m.skin_lead for m in meshes]
+    if len(set(leads)) == 1:
+        c = leads[0]
+        return f"constant {c}", lambda m: c
+    c = max(set(leads), key=leads.count)
+    return f"? most common {c} of {leads}", lambda m: c
 
 
 def check_round_trip(data):

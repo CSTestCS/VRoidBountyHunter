@@ -46,7 +46,10 @@ and `vroidbh/game/sbh_anim.py`; this is the summary.
   texture names). Type 1 is plain diffuse (`JangoFett_Head.tga`), 2 is glass
   and 3 is a reflection map (`Shader_ReflectionMap2` in the `.mat` text files).
 - Data per mesh: a u16 triangle list, float3 positions, float2 UVs, float3
-  normals and the skin. The skin is a list of groups (1 to 4 bones, as
+  normals and the skin. The skin record is 16 bytes, {u32 0, u32 group
+  count, u64 groups} (the first word was 0 in the player's files; the
+  installer copies whatever rule the game's own models follow). The skin is
+  a list of groups (1 to 4 bones, as
   pointers to bone records), each with runs of consecutive vertices that share
   one float4 weight vector.
 - Check: the writer reproduces the player's model files byte for byte
