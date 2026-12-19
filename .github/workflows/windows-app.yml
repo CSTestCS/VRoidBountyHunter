@@ -43,12 +43,12 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path selftest | Out-Null
-          python -c "from tests.synthetic_buny import build; build('selftest/data.buny', 'tree', 'zstd'); build('selftest/data_1.buny', 'hash', 'lz4')"
+          python -c "from tests.real_layout import build; build('selftest/data.buny'); build('selftest/data_1.buny', update=True)"
           Copy-Item "dist\VRoid Bounty Hunter.exe" selftest\TangoPC.exe
           $p = Start-Process -FilePath "dist\VRoid Bounty Hunter.exe" -ArgumentList "--self-test","selftest","selftest\report.txt" -PassThru -Wait
           if (-not (Test-Path selftest\report.txt)) { throw "no report written (exit $($p.ExitCode))" }
           $r = Get-Content selftest\report.txt -Raw
-          foreach ($want in @("CHOSEN: table", "4x4 column-major: 12 found in 1 evenly spaced run", "unit quaternions at stride 4", "zstd", "lz4-block", "TangoPC.exe: imports")) {
+          foreach ($want in @("vroidbh game report v4", "type 5: zstd", "texture signature check: {'DDS OK'", "4x4 column-major: 12 found in 1 evenly spaced run", "unit quaternions at stride 4", "structure map", "Jango animation files in total")) {
             if (-not $r.Contains($want)) { throw "report is missing: $want" }
           }
           if ($r.Contains("SECTION FAILED")) { Select-String -Path selftest\report.txt -Pattern "SECTION FAILED" -Context 0,12; throw "a report section failed" }

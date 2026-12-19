@@ -403,3 +403,69 @@ def _scan(name, b, extra_counts=(), bone_names=None):
     counts |= {int(x) for x in hw if 3 <= x <= 512}
     lines += parent_arrays(b, counts)
     return lines
+
+
+def _entropy(b):
+    if not b:
+        return 0.0
+    c = np.bincount(np.frombuffer(b, np.uint8), minlength=256).astype(np.float64)
+    p = c[c > 0] / len(b)
+    return float(-(p * np.log2(p)).sum())
+
+
+def bulk_mask(b, min_floats=64):
+    """Byte mask of bulk data: long float runs, triangle lists, keyframe
+    runs and high-entropy (compressed/texture) blocks."""
+    m = np.zeros(len(b), bool)
+    v = _f32(b)
+    if len(v):
+        a = np.abs(v)
+        ok = np.isfinite(v) & ((a == 0) | ((a > 1e-7) & (a < 1e5)))
+        for s_, l in _runs(ok, min_floats):
+            if np.count_nonzero(v[s_:s_ + l]) > l * 0.3:
+                m[s_ * 4:(s_ + l) * 4] = True
+    w = np.frombuffer(b[:len(b) // 2 * 2], "<u2").astype(np.int64)
+    for phase in (0, 1, 2):
+        t = w[phase:]
+        t = t[:len(t) // 3 * 3].reshape(-1, 3)
+        if not len(t):
+            continue
+        distinct = (t[:, 0] != t[:, 1]) & (t[:, 1] != t[:, 2]) & (t[:, 0] != t[:, 2])
+        for ceiling in (256, 4096, 65535):
+            for s_, l in _runs(distinct & (t.max(axis=1) < ceiling), 128):
+                seg = t[s_:s_ + l]
+                if len(np.unique(seg)) > 0.6 * (seg.max() + 1):
+                    m[(phase + s_ * 3) * 2:(phase + (s_ + l) * 3) * 2] = True
+    for off in range(0, len(b) - 255, 256):
+        if _entropy(b[off:off + 256]) > 7.3:
+            m[off:off + 256] = True
+    return m
+
+
+def structure_map(b, cap=24 << 10):
+    """The file as segments: structural bytes in hex (up to `cap` bytes),
+    bulk data as one summary line each."""
+    with np.errstate(all="ignore"):
+        m = bulk_mask(b)
+    lines = ["  structure map (structural bytes in hex, bulk data summarised):"]
+    shown = 0
+    i = 0
+    n = len(b)
+    while i < n:
+        j = i
+        while j < n and m[j] == m[i]:
+            j += 1
+        if m[i]:
+            seg = b[i:j]
+            lines.append(f"    [{i}..{j}) bulk, {j - i} bytes, entropy {_entropy(seg[:65536]):.2f}")
+        else:
+            if shown < cap:
+                take = min(j - i, cap - shown)
+                lines.append(hexdump(b[i:i + take], i))
+                if take < j - i:
+                    lines.append(f"    … {j - i - take} more structural bytes to {j}")
+                shown += take
+            else:
+                lines.append(f"    [{i}..{j}) structural, {j - i} bytes (over the hex budget)")
+        i = j
+    return lines

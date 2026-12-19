@@ -73,6 +73,14 @@ def _zstd(b, n):
         d.decompress(b, max_output_size=max(n, 1))
 
 
+def _zstd_magicless(b, n):
+    """Zstandard frames with the 4-byte magic number stripped (a space-saving variant)."""
+    if zstandard is None or n is None:
+        raise RuntimeError("zstd magicless needs zstandard and the size")
+    d = zstandard.ZstdDecompressor(format=zstandard.FORMAT_ZSTD1_MAGICLESS)
+    return d.decompress(b, max_output_size=max(n, 1))
+
+
 def _lz4f(b, n):
     if lz4 is None:
         raise RuntimeError("lz4 not available")
@@ -105,7 +113,7 @@ def _bz2(b, n):
 
 
 CODECS = {
-    "zlib": _zlib, "deflate": _deflate, "gzip": _gzip, "zstd": _zstd,
+    "zlib": _zlib, "deflate": _deflate, "gzip": _gzip, "zstd": _zstd, "zstd-magicless": _zstd_magicless,
     "lz4-frame": _lz4f, "lz4-block": _lz4b, "lzma": _lzma, "bz2": _bz2,
     # Raw LZMA (no header, no checksum) is left out: given a target size it
     # turns any bytes into that many bytes of garbage, so it can't confirm a match.

@@ -58,5 +58,5 @@ def report(path, head=256, sample=1 << 16, max_strings=200):
 
 def full_report(game_dir, archives, progress=lambda msg: None):
     """Everything needed to write the game backend, in one text report."""
-    from .report import build
+    from .report4 import build
     return build(game_dir, archives, progress)

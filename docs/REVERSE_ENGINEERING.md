@@ -1,3 +1,29 @@
+# Game file formats
+
+## .buny archives (measured from a player's game report)
+
+Header (80 bytes): `BunyArchTheForge`, two reserved u64, then three
+(offset, size) u64 pairs: file table, names, lookup block. The lookup block
+runs to the end of the file. The table holds 40-byte records:
+
+| Offset | Type | Meaning |
+|---|---|---|
+| +0 | u64 | compression: 0 = stored, 5 = compressed (Zstandard expected; the exe has `tfAllocForZstd`) |
+| +8 | u64 | unpacked size |
+| +16 | u32 | name offset from the names block |
+| +20 | u32 | name length (names are NUL-terminated full paths) |
+| +24 | u64 | data offset (absolute; data starts right after the names) |
+| +32 | u64 | stored size |
+
+`data.buny` has 17,817 files and `data_1.buny` has 245. The exe loads exactly
+these two names; `data_1.buny` is the update archive. Reader:
+`vroidbh/game/buny_format.py`.
+
+Install plan that doesn't need the lookup block's hash: append replacement
+data at the end of the archive and point the existing records at it. Names
+and the lookup block stay valid, and uninstalling restores the records and
+truncates the file.
+
 # What's missing for the game side
 
 `vroidbh/game/backend.py` defines what the installer needs from the game:
