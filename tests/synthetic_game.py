@@ -86,6 +86,21 @@ def model_bytes(**kw):
     return sm.write(model(**kw))
 
 
+def big_model(extra=20):
+    """An invented character with more bones than Jango (sets the game's limits)."""
+    m = model(n_meshes=2, seed=3)
+    for k in range(extra):
+        m.bones.append(sm.Bone(f"tail{k:02d}", len(m.bones) - 1 if k else 1, np.eye(4), np.eye(4), None,
+                               (0, 0x0F800000), 0, (np.eye(4), np.eye(4))))
+    return sm.write(m)
+
+
+def big_clip(n=120):
+    tracks = [(0x20, f"tail{k:02d}", np.array([0.0, 0.5]), np.tile([0, 0, 0, 16384], (2, 1)), 0)
+              for k in range(n)]
+    return clip_new(tracks, 0.5, events=False)
+
+
 # ---- clips ---------------------------------------------------------------
 
 def clip_new(tracks, duration, events=True):
@@ -201,7 +216,9 @@ def game_files(update):
                (J + "animations/jango_run.abin", clip_new(sample_tracks(0.7), 0.7), 5),
                (J + "animations/jango_standidle01.abin", clip_new(sample_tracks(2.0), 2.0, events=False), 5),
                (J + "animations/jango_leanleft.abin", clip_old(sample_tracks(1.6, old=True), 1.6), 5),
-               ("data/actors/characters/thug/thug.bin", m, 5)]
+               ("data/actors/characters/thug/thug.bin", m, 5),
+               ("data/actors/characters/boss/boss.bin", big_model(), 5),
+               ("data/actors/characters/boss/animations/boss_idle.abin", big_clip(), 5)]
     return fs
 
 

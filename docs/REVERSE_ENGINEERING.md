@@ -111,3 +111,19 @@ stored as-is. Measured on `jango_bf.bin`: 2 blocks of 262144 + 27688 =
 289832 bytes, matching the record's size field.
 
 `vroidbh/game/buny_format.py` has `decode_blocks` and `encode_blocks`.
+
+## Staying inside the engine's limits
+
+Versions 0.2.1 and 0.2.2 installed cleanly, but the game crashed on entering
+gameplay, both times at the same place in TangoPC.exe (an access violation
+reading a field of an object the game had set to null). The texture and mesh
+changes between the two versions didn't move the crash, which points at the
+player actor not being created from the new files. The engine's limits aren't
+written down anywhere, so since 0.2.3 the installer reads every skinned
+model and animation clip in the player's own archives. It keeps the avatar
+within the largest counts found there: bones per model, tracks per clip,
+mesh pieces per model, and vertices and triangles per piece. If the avatar
+has more triangles than fit, it is simplified (quadric edge collapse); each
+remaining vertex keeps its own UV and skin weights.
+When an avatar is installed, the app also copies Windows' crash records for
+TangoPC.exe into its log.

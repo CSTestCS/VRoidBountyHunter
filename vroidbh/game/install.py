@@ -114,6 +114,73 @@ def restore(game_dir, progress=lambda m: None):
     return " ".join(["Original game files restored."] + notes)
 
 
+def _model_counts(data):
+    """(skinned, bones, [(indices, vertices) per mesh]) from a model header, or None."""
+    if len(data) < 0x78 or struct.unpack_from("<I", data)[0] != sbh_model.MAGIC:
+        return None
+    m1, flags, nmesh = struct.unpack_from("<III", data, 8)
+    if m1 != sbh_model.MAGIC or not 0 < nmesh < 1024:
+        return None
+    nbones = struct.unpack_from("<H", data, 0x24)[0]
+    slots_p = struct.unpack_from("<Q", data, 0x28)[0]
+    meshes = []
+    for k in range(nmesh):
+        so = 8 + slots_p + sbh_model.SLOT_REC * k
+        if so + 16 > len(data):
+            return None
+        sub_p = struct.unpack_from("<Q", data, so + 8)[0]
+        if 8 + sub_p + 12 > len(data):
+            return None
+        meshes.append(struct.unpack_from("<HH", data, 8 + sub_p + 8))
+    return bool(flags & sbh_model.SKINNED), nbones, meshes
+
+
+def _clip_tracks(data):
+    if len(data) >= 16 and struct.unpack_from("<I", data)[0] == sbh_anim.NEW_MAGIC:
+        return struct.unpack_from("<I", data, 0x0C)[0]
+    if data.startswith(sbh_anim.OLD_MAGIC) and len(data) >= 0x4C:
+        return struct.unpack_from("<I", data, 0x48)[0]
+    return None
+
+
+def game_envelope(arcs, progress=lambda m: None):
+    """The largest counts the game's own character models and clips use.
+
+    The engine refused the avatar when it went past one of its limits, and
+    the limits aren't written down anywhere; what the game ships with is known
+    to work, so the avatar stays inside that."""
+    env = {"bones": 0, "meshes": 0, "tris_mesh": 0, "verts_mesh": 0, "tracks": 0,
+           "models_scanned": 0, "clips_scanned": 0}
+    progress("Reading the limits of the game's own characters…")
+    for a in arcs:
+        for e in a.entries:
+            n = e.name.lower().replace("\\", "/")
+            if not n.startswith("data/actors/"):
+                continue
+            if n.endswith(".bin"):
+                try:
+                    c = _model_counts(a.read(e)[1])
+                except Exception:   # noqa: BLE001 - other kinds of .bin file
+                    c = None
+                if not c or not c[0]:
+                    continue
+                env["models_scanned"] += 1
+                env["bones"] = max(env["bones"], c[1])
+                env["meshes"] = max(env["meshes"], len(c[2]))
+                for ni, nv in c[2]:
+                    env["tris_mesh"] = max(env["tris_mesh"], ni // 3)
+                    env["verts_mesh"] = max(env["verts_mesh"], nv)
+            elif n.endswith(".abin"):
+                try:
+                    t = _clip_tracks(a.read(e)[1])
+                except Exception:   # noqa: BLE001
+                    t = None
+                if t is not None and t < 4096:
+                    env["clips_scanned"] += 1
+                    env["tracks"] = max(env["tracks"], t)
+    return env
+
+
 def prepare(game_dir, vrm, opts=None, progress=lambda m: None):
     """Do all the work that can fail, without writing anything. Returns a plan."""
     opts = dataclasses.replace(opts) if opts else Options()
@@ -166,6 +233,29 @@ def prepare(game_dir, vrm, opts=None, progress=lambda m: None):
         if tw != th or tw & (tw - 1):
             raise InstallError(f"Jango's texture is {tw}x{th}; expected a square power of two. Nothing was changed.")
         opts.atlas_size = tw
+
+        env = game_envelope(arcs, progress)
+        jango_tracks = 0
+        for a in arcs:
+            for e in a.entries:
+                n = e.name.lower().replace("\\", "/")
+                if n.startswith(ANIMS) and n.endswith(".abin"):
+                    try:
+                        jango_tracks = max(jango_tracks, _clip_tracks(a.read(e)[1]) or 0)
+                    except Exception:   # noqa: BLE001
+                        pass
+        if env["bones"] >= len(jango.bones):
+            room = env["bones"] - len(jango.bones)
+            if env["tracks"] and jango_tracks:
+                room = min(room, max(0, env["tracks"] - jango_tracks))
+            opts.max_bones = min(opts.max_bones, len(jango.bones) + room)
+        if env["meshes"]:
+            opts.max_meshes = env["meshes"]
+            opts.max_tris_mesh = min(0xFFFF // 3, max(env["tris_mesh"], 1))
+            opts.max_verts_mesh = min(0xFFFF, max(env["verts_mesh"], 3))
+        progress(f"The game's characters use at most {env['bones']} bones, {env['meshes']} mesh pieces of "
+                 f"{env['verts_mesh']} vertices, and {env['tracks']} animation tracks; your avatar will stay "
+                 f"inside that ({opts.max_bones - len(jango.bones)} bones for physics).")
 
         conv = convert(vrm, jango, opts, progress)
         lead_rule, lead_of = sbh_model.skin_lead_rule(originals)
@@ -221,7 +311,7 @@ def prepare(game_dir, vrm, opts=None, progress=lambda m: None):
         for a, e, out in new_anims:
             writes.append((a, e, ZSTD_BLOCKS, encode_blocks(out, ZSTD_BLOCKS), len(out)))
         total = sum(len(w[3]) for w in writes)
-        stats = dict(conv.stats, skin_lead=lead_rule, models_left_unchanged=model_notes, jango_height_m=round(height, 3), avatar_height_before_m=round(before, 3),
+        stats = dict(conv.stats, game_limits=env, skin_lead=lead_rule, models_left_unchanged=model_notes, jango_height_m=round(height, 3), avatar_height_before_m=round(before, 3),
                      animations=len(new_anims), animations_skipped=len(skipped),
                      bake_seconds=round(time.time() - t0, 1), bytes_added=total)
         return {"writes": writes, "stats": stats, "skipped": skipped,

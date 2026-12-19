@@ -283,3 +283,45 @@ def test_meshes_stay_inside_jangos_sizes(tmp_path, monkeypatch):
         assert len(mesh.indices) // 3 <= 40 and len(mesh.pos) <= 60
         assert mesh.material.kind == 1 and mesh.material.tex == "jangomap_rgba.tga" and mesh.material.tex2 == ""
     assert sm.read(sm.write(conv.model))
+
+
+def test_avatar_stays_inside_the_games_limits(tmp_path):
+    game = sg.build_game(tmp_path / "game")
+    stats, _ = inst.install(game, make_humanoid(tmp_path / "a.vrm"), Options())
+    env = stats["game_limits"]
+    assert env["bones"] == 67 and env["tracks"] == 120
+    assert stats["bones"] <= env["bones"]
+    assert stats["meshes"] <= env["meshes"]
+    a = Archive(game / "data_1.buny")
+    m = sm.read(a.read(a.find(sg.J + "jango_bf.bin"))[1])
+    a.close()
+    for mesh in m.meshes:
+        assert len(mesh.pos) <= env["verts_mesh"] and len(mesh.indices) // 3 <= env["tris_mesh"]
+    inst.restore(game)
+
+
+def test_no_room_for_bones_means_no_physics_bones(tmp_path, monkeypatch):
+    monkeypatch.setattr(sg, "big_model", lambda extra=20: sg.model_bytes())
+    game = sg.build_game(tmp_path / "game")
+    stats, _ = inst.install(game, make_humanoid(tmp_path / "a.vrm"), Options())
+    assert stats["bones"] == 47 and stats["spring_bones"] == 0
+    inst.restore(game)
+
+
+def test_decimate_keeps_attributes():
+    from vroidbh.game.convert import _decimate
+    n = 40
+    u, v = np.meshgrid(np.linspace(0, 1, n), np.linspace(0, 1, n))
+    pos = np.stack([u.ravel(), v.ravel(), 0.05 * np.sin(6 * u.ravel())], 1)
+    tris = []
+    for i in range(n - 1):
+        for j in range(n - 1):
+            a = i * n + j
+            tris += [[a, a + 1, a + n], [a + 1, a + n + 1, a + n]]
+    tris = np.array(tris)
+    verts = {"pos": pos, "nrm": np.tile([0, 0, 1.0], (len(pos), 1)), "uv": pos[:, :2].copy(),
+             "bones": np.tile([1, 0, 0, 0], (len(pos), 1)), "weights": np.tile([1.0, 0, 0, 0], (len(pos), 1))}
+    out, t = _decimate(verts, tris, 500)
+    assert len(t) <= 600 and t.max() < len(out["pos"])
+    # Each kept vertex is an original one, with its own UV.
+    assert np.allclose(out["uv"], out["pos"][:, :2])
