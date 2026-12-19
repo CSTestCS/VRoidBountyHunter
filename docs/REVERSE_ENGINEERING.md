@@ -24,67 +24,63 @@ data at the end of the archive and point the existing records at it. Names
 and the lookup block stay valid, and uninstalling restores the records and
 truncates the file.
 
-# What's missing for the game side
+# Player model and animation formats
 
-`vroidbh/game/backend.py` defines what the installer needs from the game:
+Measured from the structure report of the player's own game (v5 report).
+The full field lists are in the docstrings of `vroidbh/game/sbh_model.py`
+and `vroidbh/game/sbh_anim.py`; this is the summary.
 
-- `player_skeleton()`: the player character's bones (names, parents, rest transforms)
-- `player_animations()`: the player's animation clips, sampled as local rotations, plus root translation
-- `player_height()`: the in-game standing height, in the units the skeleton uses
-- `write_player(...)`: write a skinned mesh, textures and the new clips back, backing up every file it touches
-- `restore(...)`: put the backups back
+## Models (`jango.bin`, `jango_bf.bin`, `jangowithhead*.bin`)
 
-None of this is publicly documented for the 2024 release. Known so far:
+- Pointers are u64 offsets counted from byte 8; every block is 16-byte aligned.
+- Header: magic `AA AA AA AA`, the size of the description section, then the
+  flags (bit 31 = skinned), mesh count, bone table, bone names, bone count,
+  material slots and a 112-byte runtime block, and a 4x4 root matrix.
+- Bones: 256 bytes each, four column-major 4x4 matrices (local bind, scratch,
+  inverse bind, scratch). Names: 44 bytes each (name, two words, parent).
+  The player skeleton has 47 bones (`godnode`, `root_joint`, `spine_01..03`,
+  `neck`, `SOCK_head`, arms, three-part hands, attachment sockets, `pelvis`,
+  legs, heels and balls), metres, Z up.
+- Per mesh: a slot (material, submesh), a submesh (16-bit index and vertex
+  counts), stream pointers, and a 280-byte material (type, two 128-byte
+  texture names). Type 1 is plain diffuse (`JangoFett_Head.tga`), 2 is glass
+  and 3 is a reflection map (`Shader_ReflectionMap2` in the `.mat` text files).
+- Data per mesh: a u16 triangle list, float3 positions, float2 UVs, float3
+  normals and the skin. The skin is a list of groups (1 to 4 bones, as
+  pointers to bone records), each with runs of consecutive vertices that share
+  one float4 weight vector.
+- Check: the writer reproduces the player's model files byte for byte
+  (except padding and the unused tail of name fields). The installer checks
+  this on the user's own files before changing anything.
 
-- The executable is `TangoPC.exe`, with D3D11, D3D12 and Vulkan renderers.
-- `.buny` header: the 16-byte magic `BunyArchTheForge`, then u64 fields. The
-  field at 0x20 is 80 (the table start), and the next three are region
-  boundaries. The first region's length divides by 40 in both archives:
-  17,815 records in `data.buny` and 243 in `data_1.buny`. The data is
-  compressed (entropy about 7.7 bits/byte).
-- `data_1.buny` holds newer shaders plus the player character's files, so it
-  looks like an update archive that overrides `data.buny`.
-- Player model: `data/actors/characters/jango/jango_bf.bin`, with the
-  variants `jangowithhead_bf.bin`, `jangopack_bf.bin` and `jangopackmsl_bf.bin`.
-  Animation sets: `data/actors/asets/*.aset` (e.g. `biped_core_male.aset`).
-  `.abin` files are probably the animation data.
-- Game data is in `data.buny` and `data_1.buny`. A community QuickBMS script
-  (`bountyhunter_pc.bms` on ResHax) extracts them, so the archive is
-  readable, but the script needs an account to download and isn't
-  reproduced here.
-- Textures inside are DDS variants that common tools mostly can't open, so
-  they probably use a GPU/BC format or custom header.
-- No loose-file override or mod loader is known. Mods so far patch the archive.
+## Animation clips (`animations/*.abin`)
 
-## The game report (v3)
+- Newer layout (magic `0xABADDEED`): duration, track count, pointer to
+  64-byte track records, pointer to events (for example `FOOTSTEP_LEFT`).
+- Older layout (text header `ABin file Version 18Mar00.001`): the same fields
+  with u32 pointers and 56-byte track records.
+- Track: flags, bone name, key count, pointers to times and values. Flags
+  0x20 is rotation as 4 x i16/16384 (x, y, z, w), 0x40 is translation as
+  3 x i16/2^shift, 0x01 and 0x02 are the same as floats. Times are u16 ticks
+  of 1/128 s next to 16-bit keys.
+- Rotations are full local rotations, close to the bind pose, not offsets
+  from it. That is why the avatar keeps Jango's bone orientations and only
+  its joint positions change. Root-joint translation is absolute (hip height
+  1.03 m while running, 0.54 m crouched), so it is scaled to the avatar's hip
+  height.
+- Clips are matched to the skeleton by bone name. Clips already contain
+  tracks for bones the model doesn't have (`JangoGun`, `RootControl`), so
+  unknown names are ignored. Missing tracks keep the bind pose.
 
-**Create game report…** in the app (or `vroidbh inspect-game`) works out the
-archive layout from the data itself (`vroidbh/game/autobuny.py`): the record
-table, data offset/size columns, file names (string offsets, a folder tree,
-filename hashes, names stored beside the data, or table order) and
-compression (zlib, deflate, gzip, zstd, lz4, lzma, bz2, or Oodle through a
-DLL another installed game ships). It checks the result by decoding files
-named `.dds`/`.png` and checking their signatures. It then decodes the
-player's model, animation-set and animation files in memory and reports
-their structure (`vroidbh/game/blobscan.py`): header words, identifier
-strings, pointer tables, float buffers with stride and ranges, 4x4/4x3
-matrix runs, quaternion keys (float, int16, half), bone-name hashes, index
-buffers and parent-index arrays. The report holds structure and statistics
-only, not file contents.
+## Installing
 
-## How to help
-
-1. Run `vroidbh inspect-game` and share `buny_report.txt`. It holds the
-   header, entropy map, file extensions and path strings, and no game content.
-2. Extract the archive with the QuickBMS script and find the player model
-   file plus its skeleton and animation files.
-3. Write a backend class, add it to `BACKENDS`, and fill `game_bones` in
-   `profiles/jango.json`. That maps VRM humanoid names (`hips`, `spine`,
-   `chest`, `neck`, `head`, `leftUpperArm`, ...) to the game's bone names, and
-   `game_hips` to the root-motion bone.
-
-Retargeting, height matching and physics baking then run as they are. They
-work on the format-neutral `Skeleton` / `Animation` types in `vroidbh/skeleton.py`.
+New data is appended after the archive's lookup table, and the replaced
+files' records are pointed at it. The Forge's loader reads a file at its
+record's offset with no range check (`FileSystem.c`, `bunyArStreamRead`).
+Names and the hash table are untouched. `vroidbh_install.json` keeps the
+original records and archive sizes, and restoring writes them back and
+truncates. The avatar's texture replaces `jangofett_head(_bf).dds` as an
+RGBA8 sRGB DDS, because that texture's material is plain diffuse.
 
 ## Compressed files (formats 3 and 5): The Forge block format
 

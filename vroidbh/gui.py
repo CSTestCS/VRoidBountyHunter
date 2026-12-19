@@ -18,7 +18,8 @@ from .profile import load_profile
 from .pipeline import prepare_avatar
 from .game.locate import find_game, ARCHIVES
 from .game.inspect import full_report
-from .game.backend import get_backend, NoBackend
+from .game import install as inst
+from .game.convert import Options
 
 TITLE = "VRoid Bounty Hunter"
 OUT_DIR = Path.home() / "Documents" / TITLE
@@ -42,6 +43,7 @@ class App:
         self.game = None
         self.busy = False
         self._results = queue.Queue()  # (callback, result, error) from worker threads
+        self.history = []
 
         root.title(f"{TITLE} {__version__}")
         root.minsize(560, 420)
@@ -60,13 +62,16 @@ class App:
         self.game_lbl.grid(row=1, column=1, sticky="w", **pad)
         ttk.Button(f, text="Change…", command=self.choose_game).grid(row=1, column=2, sticky="e", **pad)
 
-        ttk.Label(f, text="Height", font=("", 11, "bold")).grid(row=2, column=0, sticky="w", **pad)
-        hf = ttk.Frame(f)
-        hf.grid(row=2, column=1, columnspan=2, sticky="w", **pad)
-        self.height = tk.DoubleVar(value=self.profile["height_m"])
-        ttk.Spinbox(hf, from_=1.0, to=2.5, increment=0.01, width=6, textvariable=self.height).pack(side="left")
-        ttk.Label(hf, text="m  (the player's height, not your avatar's)",
-                  foreground="#666").pack(side="left", padx=6)
+        ttk.Label(f, text="Options", font=("", 11, "bold")).grid(row=2, column=0, sticky="nw", **pad)
+        of = ttk.Frame(f)
+        of.grid(row=2, column=1, columnspan=2, sticky="w", **pad)
+        ttk.Label(of, text="Height: your avatar is scaled to Jango's height, read from your game.",
+                  foreground="#666").pack(anchor="w")
+        self.physics = tk.BooleanVar(value=True)
+        ttk.Checkbutton(of, text="Hair and clothing physics", variable=self.physics).pack(anchor="w")
+        self.flip = tk.BooleanVar(value=False)
+        ttk.Checkbutton(of, text="Flip texture (only if the avatar's colours look scrambled in game)",
+                        variable=self.flip).pack(anchor="w")
 
         bf = ttk.Frame(f)
         bf.grid(row=3, column=0, columnspan=3, sticky="ew", pady=(14, 4))
@@ -102,6 +107,7 @@ class App:
 
     # ---- helpers -------------------------------------------------------
     def say(self, text):
+        self.history.append(text)
         self.log.configure(state="normal")
         self.log.insert("end", text + "\n")
         self.log.see("end")
@@ -136,23 +142,39 @@ class App:
         self.root.configure(cursor="watch")
 
         def worker():
+            tb = ""
             try:
                 res, err = work(), None
             except Exception as e:  # noqa: BLE001 - shown to the user
                 res, err = None, e
+                tb = traceback.format_exc()
                 traceback.print_exc()
-            self._results.put((finish, res, err))
+            self._results.put((lambda r, e: finish(r, e, tb), res, err))
 
-        def finish(res, err):
+        def finish(res, err, tb=""):
             self.busy = False
             self.root.configure(cursor="")
             if err is not None:
                 self.say(f"Error: {err}")
-                messagebox.showerror(TITLE, str(err))
+                log = self.write_log(tb)
+                messagebox.showerror(TITLE, f"{err}\n\nA log was saved to {log}. If you report the problem, "
+                                            "send that file.")
             else:
                 done(res)
+                self.write_log()
 
         threading.Thread(target=worker, daemon=True).start()
+
+    def write_log(self, tb=""):
+        """Save everything shown in the window (and any error trace) for troubleshooting."""
+        try:
+            OUT_DIR.mkdir(parents=True, exist_ok=True)
+            path = OUT_DIR / "install log.txt"
+            path.write_text(f"{TITLE} {__version__}\n" + "\n".join(self.history) + ("\n\n" + tb if tb else "") + "\n",
+                            encoding="utf-8")
+            return path
+        except OSError:
+            return None
 
     def need_avatar(self):
         if not self.avatar:
@@ -188,55 +210,62 @@ class App:
                                            defaultextension=".vrm", filetypes=[("VRM avatar", "*.vrm")])
         if not out:
             return
-        height = float(self.height.get())
+        game = self.game
+
+        def work():
+            height = self.profile["height_m"]
+            if game:
+                try:
+                    height = inst.player_height(game)
+                except Exception:  # noqa: BLE001 - fall back to the built-in height
+                    pass
+            return prepare_avatar(self.avatar, out, height)
 
         def done(info):
             self.say(f"Saved {Path(out).name}: {info['height_before_m']} m → {info['height_after_m']} m, "
                      f"{info['spring_chains']} physics chains and {info['colliders']} colliders kept.")
             open_folder(Path(out).parent)
 
-        self.run("Scaling avatar…", lambda: prepare_avatar(self.avatar, out, height), done)
+        self.run("Scaling avatar…", work, done)
+
+    def options(self):
+        return Options(physics=bool(self.physics.get()), flip_v=bool(self.flip.get()))
 
     def install(self):
         if not (self.need_avatar() and self.need_game()):
             return
-        try:
-            get_backend(self.game)
-        except NoBackend:
-            self.say("Can't put the avatar in the game yet: this version can't read the game's model files.")
-            if messagebox.askyesno(
-                    TITLE,
-                    "This version can't put avatars into the game yet, because the game's model "
-                    "and animation files can't be read yet. Your game hasn't been changed.\n\n"
-                    "You can help finish it by creating a game report (it contains no game content) "
-                    "and sending it to the mod's author.\n\nCreate the report now?"):
-                self.make_report()
-            return
-        from .vrm import Vrm
-        from .scale import rescale_vrm
-        from .pipeline import build_animations
+        game, avatar, opts = self.game, self.avatar, self.options()
+        if inst.installed(game):
+            if not messagebox.askyesno(TITLE, "An avatar is already in the game. Replace it with "
+                                              f"“{avatar.name}”?"):
+                return
 
         def work():
-            backend = get_backend(self.game)
-            vrm = Vrm.load(self.avatar)
-            rescale_vrm(vrm, backend.player_height())
-            anims = build_animations(vrm, backend.player_skeleton(), backend.player_animations(), self.profile)
-            backend.write_player(vrm.skeleton(), vrm, anims, self.game / "vroidbh_backup")
+            if inst.installed(game):
+                self.post(inst.restore(game, progress=self.post))
+            return inst.install(game, avatar, opts, progress=self.post)
 
-        self.run("Putting avatar in game…", work,
-                 lambda _: (self.say("Done. Start the game from Steam."),
-                            messagebox.showinfo(TITLE, "Your avatar is in the game. Start it from Steam.")))
+        def done(res):
+            stats, skipped = res
+            self.say(f"Done: {stats['bones']} bones ({stats['spring_bones']} for physics), "
+                     f"{stats['triangles']} triangles in {stats['meshes']} parts, "
+                     f"{stats['animations']} animations updated. Height {stats['jango_height_m']} m "
+                     f"(your avatar was {stats['avatar_height_before_m']} m).")
+            if skipped:
+                self.say(f"{len(skipped)} animation(s) were left as they were: " + "; ".join(skipped[:5]))
+            self.say("Start the game from Steam. “Restore original game” takes the avatar out again.")
+            messagebox.showinfo(TITLE, "Your avatar is in the game. Start it from Steam.\n\n"
+                                       "If anything looks wrong, press “Restore original game”.")
+
+        self.run("Putting your avatar in the game. This takes a few minutes; the window stays usable.",
+                 work, done)
 
     def restore(self):
         if not self.need_game():
             return
-        try:
-            backend = get_backend(self.game)
-        except NoBackend:
-            messagebox.showinfo(TITLE, "Nothing to restore: this version hasn't changed your game.")
-            return
-        self.run("Restoring original game files…", lambda: backend.restore(self.game / "vroidbh_backup"),
-                 lambda _: self.say("Original game files restored."))
+        game = self.game
+        self.run("Restoring the original game files…", lambda: inst.restore(game, progress=self.post),
+                 lambda msg: self.say(msg))
 
     def make_report(self):
         if not self.need_game():

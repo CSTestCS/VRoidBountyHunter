@@ -3,25 +3,28 @@
 Use your own VRoid Studio avatar (`.vrm`) as the player character in the Steam
 release of *Star Wars: Bounty Hunter* (2024, app 2419090).
 
-> **Status: avatar side done, game side not yet working.**
-> The game's archive (`data.buny`), model, skeleton and animation formats are not
-> publicly documented. Until a format reader exists, `install` refuses to run
-> and **never changes your game files**. See
-> [docs/REVERSE_ENGINEERING.md](docs/REVERSE_ENGINEERING.md) for what's needed.
+> **Status: working end to end on test data; first run on the real game pending.**
+> The game's archive, model and animation formats have been worked out from
+> the player's own game report (see
+> [docs/REVERSE_ENGINEERING.md](docs/REVERSE_ENGINEERING.md)). Before writing
+> anything, the installer re-creates Jango's own model files with its model
+> writer and stops if they don't match byte for byte. Installing only appends
+> to the archives and repoints records, and **Restore original game** puts
+> back the exact original files.
 
 No game files or assets ship with this mod. Everything game-side is read from
 your own installed copy.
 
 ## What it does
 
-| Requirement | How | Status |
-|---|---|---|
-| Avatar keeps its own proportions | Animations are moved across as rotations only. Bone lengths stay the avatar's own, and root motion is scaled by the hip-height ratio so feet don't slide. | Done, tested |
-| Uses the player character's animations | Each game clip is retargeted through the VRM humanoid bone map. | Done, tested on synthetic data. Needs the game's animation reader |
-| Keeps the avatar's physics | VRM spring bones (hair, skirts, accessories) and their colliders are simulated to the VRM 1.0 spec against every retargeted clip, root motion included. The result is baked in as ordinary bone keys, because the game engine can't run VRM physics. | Done, tested |
-| Height matches the player character, not the avatar | The whole avatar is scaled uniformly to the target height, including the mesh, skeleton, skin bind matrices, morph targets, collider sizes and spring hit radii. | Done, tested. Defaults to 1.83 m; once a reader exists, the height is measured from the game |
-| Easy install | One `.exe` with buttons, nothing else to install | Done |
-| Writes into the game, with backup and uninstall | `install` / `uninstall` | **Blocked on format research** |
+| Requirement | How |
+|---|---|
+| Replaces Jango with your avatar | Jango's four player models (with and without helmet, normal and `_bf`) are rebuilt from your avatar: same 47 bones and names, your mesh and texture. |
+| Avatar keeps its own proportions | The game's clips set each bone's full rotation, so the avatar keeps Jango's bone orientations but its **own joint positions**. It is first posed into Jango's bind pose, limb by limb, and its mesh is skinned into that pose. Hip translation keys are scaled by the hip-height ratio so feet stay on the ground. |
+| Uses Jango's animations | All of Jango's clips play on the avatar unchanged; they are matched by bone name. |
+| Keeps the avatar's physics | VRM spring bones (hair, skirts, accessories) become extra bones. Their motion, with colliders, is simulated to the VRM spring algorithm against every one of Jango's clips and baked in as keys, since the game can't run VRM physics. |
+| Height matches Jango, not the avatar | Jango's height is measured from his model in your game, and the whole avatar (mesh, skeleton, colliders) is scaled uniformly to it. |
+| Easy install, and undo | One `.exe` with buttons. **Restore original game** removes the mod exactly. |
 
 Supports VRM 0.x (VRoid Studio 1.x exports) and VRM 1.0.
 
@@ -39,17 +42,24 @@ Supports VRM 0.x (VRoid Studio 1.x exports) and VRM 1.0.
 Windows may say it "protected your PC" because the app isn't code-signed.
 Press **More info**, then **Run anyway**.
 
-Until the game's formats can be read, **Put avatar in game** explains that
-it can't yet and offers **Create game report…**, which saves a report to
-`Documents\VRoid Bounty Hunter`. **Save game-ready avatar…** already works:
-it writes your avatar scaled to the player's height with its physics kept.
+**Put avatar in game** takes a few minutes (most of it is baking physics
+into about 250 clips). Options:
+
+- **Hair and clothing physics**: untick to skip the extra bones.
+- **Flip texture**: only if the avatar shows up with scrambled colours. Tick
+  it, press **Put avatar in game** again, and the texture is stored the other
+  way up.
+
+**Save game-ready avatar…** writes your avatar scaled to Jango's height as a
+.vrm, without touching the game. If Steam updates the game, put the avatar in
+again.
 
 ## Command line (optional, for developers)
 
 ```
 vroidbh prepare avatar.vrm [-o build/avatar.vrm] [--height 1.83]
 vroidbh inspect-game [--game <folder>]
-vroidbh install avatar.vrm [--game <folder>]
+vroidbh install avatar.vrm [--game <folder>] [--no-physics] [--flip-texture] [--max-bones 120]
 vroidbh uninstall [--game <folder>]
 ```
 

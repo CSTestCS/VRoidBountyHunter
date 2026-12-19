@@ -125,7 +125,8 @@ class Archive:
             comp, usize, noff, nlen, off, csize = REC.unpack(raw)
             if noff + nlen > self.names_size or self.names_blob[noff + nlen:noff + nlen + 1] not in (b"\0", b""):
                 raise FormatMismatch(f"record {i}: name {noff}+{nlen} doesn't end at a NUL")
-            if not (self.names_off + self.names_size <= off and off + csize <= self.lookup_off):
+            data_ok = off + csize <= self.lookup_off or off >= self.lookup_off + self.lookup_size
+            if not (self.names_off + self.names_size <= off and off + csize <= self.size and data_ok):
                 raise FormatMismatch(f"record {i}: data {off}+{csize} outside the data region")
             if comp == 0 and csize != usize:
                 raise FormatMismatch(f"record {i}: stored but sizes differ ({csize} vs {usize})")
@@ -142,8 +143,10 @@ class Archive:
             raise FormatMismatch(f"table {self.table_off}+{self.table_size}")
         if self.names_off != self.table_off + self.table_size:
             raise FormatMismatch(f"names at {self.names_off}, expected right after the table")
-        if self.lookup_off + self.lookup_size != s:
-            raise FormatMismatch(f"lookup block {self.lookup_off}+{self.lookup_size} doesn't end the file ({s})")
+        # The lookup block ends the file as shipped; installed mods append file
+        # data after it (the game reads each file at its record's offset).
+        if self.lookup_off + self.lookup_size > s:
+            raise FormatMismatch(f"lookup block {self.lookup_off}+{self.lookup_size} runs past the file ({s})")
 
     def close(self):
         self.f.close()

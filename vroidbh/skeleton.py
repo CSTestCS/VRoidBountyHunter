@@ -1,6 +1,6 @@
 """Format-neutral skeleton and animation containers.
 
-The VRM loader fills these from the avatar, and a game backend fills them from
+The VRM loader fills these from the avatar, and the game readers fill them from
 the player's installed game files. Retargeting, scaling and physics baking work
 only on these types, so they don't depend on either file format.
 """

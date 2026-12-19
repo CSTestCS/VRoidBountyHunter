@@ -8,7 +8,6 @@ from vroidbh.springbone import bake
 from vroidbh.skeleton import Bone, Skeleton, Animation, Track
 from vroidbh.mathutil import qrot
 from vroidbh.pipeline import prepare_avatar
-from vroidbh.game.backend import get_backend, NoBackend
 from tests.make_vrm import make_vrm
 
 
@@ -108,9 +107,3 @@ def test_prepare_cli_path(tmp_path):
     info = prepare_avatar(p, tmp_path / "out" / "a.vrm", 1.83)
     assert info["height_after_m"] == pytest.approx(1.83, abs=1e-4)
     assert info["spring_chains"] == 1
-
-
-def test_install_refuses_without_backend(tmp_path):
-    (tmp_path / "data.buny").write_bytes(b"\0" * 64)
-    with pytest.raises(NoBackend):
-        get_backend(tmp_path)

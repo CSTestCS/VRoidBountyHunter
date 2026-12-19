@@ -7,7 +7,6 @@ from . import __version__
 from .pipeline import prepare_avatar, load_profile
 from .game.locate import find_game, ARCHIVES
 from .game.inspect import full_report
-from .game.backend import get_backend, NoBackend
 
 DEFAULT_PROFILE = None  # built-in profile, see vroidbh/profile.py
 
@@ -31,34 +30,31 @@ def cmd_inspect(a):
     print(f"\nfull report written to {out}")
 
 
-def cmd_install(a):
+def _game(a):
     game = find_game(a.game)
     if not game:
         sys.exit("Couldn't find Star Wars: Bounty Hunter. Pass --game <folder>.")
+    return game
+
+
+def cmd_install(a):
+    from .game import install as inst
+    from .game.convert import Options
+    game = _game(a)
+    opts = Options(max_bones=a.max_bones, physics=not a.no_physics, flip_v=a.flip_texture)
     try:
-        backend = get_backend(game)
-    except NoBackend as e:
+        stats, skipped = inst.install(game, a.vrm, opts, progress=print)
+    except inst.InstallError as e:
         sys.exit(str(e))
-    from .vrm import Vrm
-    from .pipeline import build_animations
-    prof = load_profile(a.profile)
-    height = backend.player_height()
-    vrm = Vrm.load(a.vrm)
-    from .scale import rescale_vrm
-    rescale_vrm(vrm, height)
-    anims = build_animations(vrm, backend.player_skeleton(), backend.player_animations(), prof)
-    backend.write_player(vrm.skeleton(), vrm, anims, game / "vroidbh_backup")
+    print(json.dumps(stats, indent=2))
+    for s in skipped:
+        print("skipped:", s)
     print("Installed. Run `vroidbh uninstall` to restore the original files.")
 
 
 def cmd_uninstall(a):
-    game = find_game(a.game)
-    if not game:
-        sys.exit("Couldn't find Star Wars: Bounty Hunter. Pass --game <folder>.")
-    try:
-        get_backend(game).restore(game / "vroidbh_backup")
-    except NoBackend as e:
-        sys.exit(str(e))
+    from .game import install as inst
+    print(inst.restore(_game(a), progress=print))
 
 
 def main(argv=None):
@@ -76,8 +72,11 @@ def main(argv=None):
     s.add_argument("--game"); s.add_argument("-o", "--out", default="buny_report.txt")
     s.set_defaults(func=cmd_inspect)
 
-    s = sub.add_parser("install", help="put the avatar into the game (needs a format backend)")
-    s.add_argument("vrm"); s.add_argument("--game"); s.add_argument("--profile", default=DEFAULT_PROFILE)
+    s = sub.add_parser("install", help="put the avatar into the game as the player")
+    s.add_argument("vrm"); s.add_argument("--game")
+    s.add_argument("--max-bones", type=int, default=120, help="bone limit, Jango's 47 included (default 120)")
+    s.add_argument("--no-physics", action="store_true", help="don't bake hair/clothing physics")
+    s.add_argument("--flip-texture", action="store_true", help="store the texture upside down")
     s.set_defaults(func=cmd_install)
 
     s = sub.add_parser("uninstall", help="restore the original game files")

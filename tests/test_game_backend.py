@@ -1,0 +1,192 @@
+import struct
+
+import numpy as np
+import pytest
+
+from vroidbh.game import sbh_model as sm, sbh_anim as sa
+from vroidbh.game.buny_format import Archive
+from vroidbh.game.convert import Options
+from vroidbh.game import install as inst
+from vroidbh.game.dds import write_dds, read_dds_header
+from vroidbh.vrm import Vrm
+from tests import synthetic_game as sg
+from tests.make_humanoid import make_humanoid
+
+
+def test_model_round_trip_exact():
+    data = sg.model_bytes()
+    assert sm.check_round_trip(data) is None
+    m = sm.read(data)
+    assert len(m.bones) == 47 and m.bones[0].parent == -1 and m.bones[0].name == "godnode"
+    assert [len(x.indices) % 3 for x in m.meshes] == [0, 0, 0]
+    assert sm.write(m) == data
+
+
+def test_model_layout_matches_measured_offsets():
+    data = sg.model_bytes()
+    m0, sec = struct.unpack_from("<II", data)
+    bones_p, names_p = struct.unpack_from("<QQ", data, 0x14)
+    slots_p, rt_p = struct.unpack_from("<QQ", data, 0x28)
+    # Offsets measured on the player model: same counts give the same layout.
+    assert (bones_p, names_p, rt_p, slots_p, sec) == (0x70, 0x2F70, 0x3790, 0x3800, 0x3D00)
+    six = sm.write(sg.model(n_meshes=6))
+    assert struct.unpack_from("<I", six, 4)[0] == 0x41E0
+
+
+def test_round_trip_notices_a_change():
+    data = bytearray(sg.model_bytes())
+    m = sm.read(bytes(data))
+    off = 8 + 0x70 + 256 * 3 + 12 * 4 + 8   # a translation float of bone 3's local matrix
+    data[off] ^= 0x40
+    assert sm.check_round_trip(bytes(data)) is None  # still self-consistent: it's data, not layout
+    assert sm.read(bytes(data)).bones[3].local[2, 3] != m.bones[3].local[2, 3]
+
+
+def test_clip_read_both_layouts_and_patch():
+    for old in (False, True):
+        tracks = sg.sample_tracks(1.0, old=old)
+        blob = sg.clip_old(tracks, 1.0) if old else sg.clip_new(tracks, 1.0)
+        c = sa.read(blob)
+        assert c.new == (not old) and len(c.tracks) == len(tracks)
+        root_t = next(t for t in c.tracks if t.is_translation and t.bone == "root_joint")
+        v = c.values(root_t)
+        assert np.allclose(c.times(root_t), np.linspace(0, 1, 7), atol=1 / 128)
+        rot = np.tile([0, 0, 0, 1.0], (31, 1))
+        out = sa.patch(c, {"root_joint": 1.5}, {"Hair1": rot})
+        c2 = sa.read(out)
+        assert len(c2.tracks) == len(c.tracks) + 1
+        assert out[:len(blob)][200:] == blob[200:] or not old  # old data untouched beyond the header
+        t2 = next(t for t in c2.tracks if t.is_translation and t.bone == "root_joint")
+        assert np.allclose(c2.values(t2), v * 1.5, atol=2 ** -12)
+        h = next(t for t in c2.tracks if t.bone == "Hair1")
+        assert np.allclose(c2.values(h)[:, 3], 1, atol=1e-3)
+        assert np.isclose(c2.times(h)[-1], 1.0, atol=1 / 64)
+
+
+def test_new_clip_keeps_events():
+    blob = sg.clip_new(sg.sample_tracks(0.7), 0.7)
+    ev = struct.unpack_from("<Q", blob, 24)[0]
+    out = sa.patch(sa.read(blob), {"root_joint": 0.9}, {})
+    assert struct.unpack_from("<Q", out, 24)[0] == ev and out[ev:len(blob)] == blob[ev:]
+
+
+def test_dds_header():
+    d = write_dds(np.zeros((64, 32, 4), np.uint8))
+    assert read_dds_header(d) == (32, 64, 7, 29)
+    assert len(d) == 148 + 4 * sum(max(1, 32 >> k) * max(1, 64 >> k) for k in range(7))
+
+
+@pytest.mark.parametrize("version", [1, 0])
+def test_convert_keeps_proportions_and_height(tmp_path, version):
+    from vroidbh.game.convert import convert
+    from vroidbh.scale import rescale_vrm
+    vrm = Vrm.load(make_humanoid(tmp_path / "a.vrm", version=version))
+    jango = sm.read(sg.model_bytes())
+    rescale_vrm(vrm, jango.height())
+    conv = convert(vrm, jango, Options())
+    m = conv.model
+    assert [b.name for b in m.bones[:47]] == [b.name for b in jango.bones]
+    assert conv.stats["spring_bones"] == 3 and len(conv.rig.chains) == 1
+    w = m.world()
+    jw = jango.world()
+    # Orientation is Jango's, positions are the avatar's.
+    for i in range(47):
+        assert np.allclose(w[i][:3, :3], jw[i][:3, :3], atol=1e-5)
+    # The avatar's upper/lower arm ratio survives (sources: 0.24 and 0.22).
+    up = np.linalg.norm(w[m.bone_index("arm_R2")][:3, 3] - w[m.bone_index("arm_R1")][:3, 3])
+    lo = np.linalg.norm(w[m.bone_index("SOCK_hand_R")][:3, 3] - w[m.bone_index("arm_R2")][:3, 3])
+    assert abs(up / lo - 0.24 / 0.22) < 0.02
+    # Arms point the way Jango's do.
+    d_avatar = w[m.bone_index("arm_R2")][:3, 3] - w[m.bone_index("arm_R1")][:3, 3]
+    d_jango = jw[jango.bone_index("arm_R2")][:3, 3] - jw[jango.bone_index("arm_R1")][:3, 3]
+    assert np.dot(d_avatar / np.linalg.norm(d_avatar), d_jango / np.linalg.norm(d_jango)) > 0.999
+    # Right is right: the avatar's right hand ends up on Jango's right side.
+    assert np.dot(w[m.bone_index("SOCK_hand_R")][:3, 3] - w[m.bone_index("SOCK_hand_L")][:3, 3],
+                  jw[jango.bone_index("SOCK_hand_R")][:3, 3] - jw[jango.bone_index("SOCK_hand_L")][:3, 3]) > 0
+    # Height after the skinned re-pose stays close to Jango's (the pose changes it slightly).
+    assert abs(m.height() - jango.height()) / jango.height() < 0.12
+    # Every vertex is skinned once; the whole model reads back.
+    for mesh in m.meshes:
+        assert sum(r.count for g in mesh.groups for r in g.runs) == len(mesh.pos)
+    back = sm.read(sm.write(m))
+    assert len(back.bones) == 50 and back.meshes[0].material.tex == "JangoFett_Head.tga"
+    assert conv.stats["transparent_triangles_dropped"] > 0
+    assert 0.5 < conv.translation_scale["root_joint"] < 2
+
+
+def test_physics_bake_moves_hair(tmp_path):
+    from vroidbh.game.convert import convert
+    from vroidbh.game.bake import Baker
+    from vroidbh.scale import rescale_vrm
+    vrm = Vrm.load(make_humanoid(tmp_path / "a.vrm"))
+    jango = sm.read(sg.model_bytes())
+    rescale_vrm(vrm, jango.height())
+    conv = convert(vrm, jango, Options())
+    clip = sa.read(sg.clip_new(sg.sample_tracks(1.0, wobble=0.6), 1.0))
+    rot = Baker(conv.model, conv.rig, 47).bake(clip, conv.translation_scale)
+    assert set(rot) == {b.name for b in conv.model.bones[47:]}
+    q = np.array(list(rot.values()))
+    assert q.shape == (3, 31, 4) and np.allclose(np.linalg.norm(q, axis=2), 1)
+    assert np.ptp(q, axis=1).max() > 0.01  # the hair actually swings
+
+
+def test_install_and_restore_round_trip(tmp_path):
+    game = sg.build_game(tmp_path / "game")
+    before = {p.name: p.read_bytes() for p in game.glob("*.buny")}
+    stats, skipped = inst.install(game, make_humanoid(tmp_path / "a.vrm"), Options())
+    assert not skipped and stats["animations"] == 4
+    assert inst.installed(game)
+    a = Archive(game / "data_1.buny")
+    m = sm.read(a.read(a.find(sg.J + "jango_bf.bin"))[1])
+    assert len(m.bones) == 50 and m.meshes[0].material.tex == "JangoFett_Head.tga"
+    tex = a.read(a.find(sg.J + "textures/jangofett_head_bf.dds"))[1]
+    assert read_dds_header(tex)[3] == 29
+    a.close()
+    b = Archive(game / "data.buny")
+    c = sa.read(b.read(b.find(sg.J + "animations/jango_leanleft.abin"))[1])
+    assert any(t.bone == "Hair1" for t in c.tracks) and not c.new
+    assert b.read(b.find("data/actors/characters/thug/thug.bin"))[1] == sg.model_bytes()
+    b.close()
+    with pytest.raises(inst.InstallError):
+        inst.install(game, tmp_path / "a.vrm", Options())
+    msg = inst.restore(game)
+    assert msg.startswith("Original game files restored")
+    assert {p.name: p.read_bytes() for p in game.glob("*.buny")} == before
+    assert not inst.installed(game)
+
+
+def test_install_refuses_when_model_check_fails(tmp_path, monkeypatch):
+    game = sg.build_game(tmp_path / "game")
+    before = {p.name: p.read_bytes() for p in game.glob("*.buny")}
+    monkeypatch.setattr(sm, "check_round_trip", lambda data: "differs")
+    with pytest.raises(inst.InstallError, match="Nothing was changed"):
+        inst.install(game, make_humanoid(tmp_path / "a.vrm"), Options())
+    assert {p.name: p.read_bytes() for p in game.glob("*.buny")} == before
+    assert not inst.installed(game)
+
+
+def test_collider_pushes_hair_out():
+    from vroidbh.game.bake import Baker
+    from vroidbh.game.convert import SpringRig
+    m = sm.read(sg.model_bytes())
+    head = m.bone_index("SOCK_head")
+    loc = np.eye(4); loc[:3, 3] = [0, 0, 0.1]
+    m.bones.append(sm.Bone("tuft", head, loc, np.eye(4)))
+    # Rest tail points straight through a big sphere sitting on the head bone.
+    tail = np.array([0.06, 0, -0.19]); tail *= 0.2 / np.linalg.norm(tail)
+    joint = {"bone": 47, "tail": tail, "length": 0.2, "stiffness": 1.0,
+             "gravity": np.zeros(3), "drag": 0.4, "hit_radius": 0.0, "colliders": [0]}
+    col = {"bone": head, "offset": np.array([0, 0, 0.0]), "tail": None, "radius": 0.15}
+    clip = sa.read(sg.clip_new(sg.sample_tracks(0.5, wobble=0.0), 0.5))
+    from vroidbh.game.bake import quat_to_mat
+    w = m.world()
+
+    def tip_distance(colliders):
+        j = dict(joint, colliders=colliders)
+        rot = Baker(m, SpringRig([j], [col], [[0]]), 47).bake(clip, {})["tuft"]
+        d = quat_to_mat(rot[-1]) @ (tail / 0.2)
+        return np.linalg.norm(w[head][:3, :3] @ (np.array([0, 0, 0.1]) + d * 0.2))
+
+    free, blocked = tip_distance([]), tip_distance([0])
+    assert free < 0.12 and blocked > free + 0.02  # the sphere pushes the tip outward
+

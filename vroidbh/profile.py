@@ -1,6 +1,6 @@
 """Default target the avatar is fitted to.
 
-Once a game backend exists, height and skeleton are measured from the player's
+Height is measured from the player's
 installed game and these values are only a fallback. `game_bones` (VRM humanoid
 name -> game bone name) stays empty until the game's bone names are known.
 """
