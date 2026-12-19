@@ -24,7 +24,7 @@ from .buny_format import Archive, REC, encode_blocks, ZSTD_BLOCKS
 from . import sbh_model, sbh_anim
 from .convert import convert, Options
 from .bake import Baker
-from .dds import write_dds, write_bc7_dds, read_dds_header, DXGI_BC7_UNORM, DXGI_BC7_UNORM_SRGB
+from .dds import write_dds, write_bc7_dds, read_dds_header, bc7_alpha_estimate, DXGI_BC7_UNORM, DXGI_BC7_UNORM_SRGB
 from .locate import ARCHIVES
 
 MANIFEST = "vroidbh_install.json"
@@ -150,6 +150,7 @@ def game_envelope(arcs, progress=lambda m: None):
     the limits aren't written down anywhere; what the game ships with is known
     to work, so the avatar stays inside that."""
     env = {"bones": 0, "meshes": 0, "tris_mesh": 0, "verts_mesh": 0, "tracks": 0,
+           "group_bones": 0, "groups_mesh": 0, "runs_mesh": 0,
            "models_scanned": 0, "clips_scanned": 0}
     progress("Reading the limits of the game's own characters…")
     for a in arcs:
@@ -170,6 +171,16 @@ def game_envelope(arcs, progress=lambda m: None):
                 for ni, nv in c[2]:
                     env["tris_mesh"] = max(env["tris_mesh"], ni // 3)
                     env["verts_mesh"] = max(env["verts_mesh"], nv)
+                try:
+                    mdl = sbh_model.read(a.read(e)[1])
+                except Exception:   # noqa: BLE001 - counts above are enough
+                    continue
+                for mesh in mdl.meshes:
+                    if not mesh.groups:
+                        continue
+                    env["group_bones"] = max(env["group_bones"], max(len(g.bones) for g in mesh.groups))
+                    env["groups_mesh"] = max(env["groups_mesh"], len(mesh.groups))
+                    env["runs_mesh"] = max(env["runs_mesh"], sum(len(g.runs) for g in mesh.groups))
             elif n.endswith(".abin"):
                 try:
                     t = _clip_tracks(a.read(e)[1])
@@ -183,7 +194,27 @@ def game_envelope(arcs, progress=lambda m: None):
 
 # Levels for finding what the game accepts, simplest first. "jango" writes
 # Jango's own model and texture back unchanged, to test the writing itself.
-STAGES = ("jango", "model", "anims", "full")
+STAGES = ("jango", "texture", "model", "anims", "full")
+
+
+def skin_conventions(models):
+    """How the game's own models order a skin group's bones: True when every
+    multi-bone group lists them heaviest first (and not simply by index)."""
+    desc = asc = True
+    seen = False
+    for m in models:
+        for mesh in m.meshes:
+            for g in mesh.groups:
+                if len(g.bones) < 2:
+                    continue
+                seen = True
+                if list(g.bones) != sorted(g.bones):
+                    asc = False
+                for r in g.runs:
+                    w = list(r.weights[:len(g.bones)])
+                    if w != sorted(w, reverse=True):
+                        desc = False
+    return seen and desc and not asc
 
 
 def prepare(game_dir, vrm, opts=None, progress=lambda m: None, stage="full"):
@@ -259,6 +290,11 @@ def prepare(game_dir, vrm, opts=None, progress=lambda m: None, stage="full"):
             return {"writes": writes, "stats": stats, "skipped": [], "archives": {a.path.name: a for a in arcs}}
         if stage != "full":
             opts.physics = False
+        if tex_targets:
+            try:
+                opts.atlas_alpha = bc7_alpha_estimate(tex_targets[0][0].read(tex_targets[0][1])[1])
+            except (ValueError, struct.error):
+                pass
 
         env = game_envelope(arcs, progress)
         jango_tracks = 0
@@ -278,6 +314,11 @@ def prepare(game_dir, vrm, opts=None, progress=lambda m: None, stage="full"):
         if env["meshes"]:
             opts.max_tris_mesh = min(0xFFFF // 3, max(env["tris_mesh"], 1))
             opts.max_verts_mesh = min(0xFFFF, max(env["verts_mesh"], 3))
+        if env["group_bones"]:
+            opts.max_group_bones = min(4, env["group_bones"])
+            opts.max_groups_mesh = env["groups_mesh"]
+            opts.max_runs_mesh = env["runs_mesh"]
+        opts.weights_desc = skin_conventions(originals)
         progress(f"The game's characters use at most {env['bones']} bones, mesh pieces of up to "
                  f"{env['verts_mesh']} vertices, and {env['tracks']} animation tracks; your avatar will stay "
                  f"inside that ({opts.max_bones - len(jango.bones)} bones for physics).")
@@ -297,6 +338,19 @@ def prepare(game_dir, vrm, opts=None, progress=lambda m: None, stage="full"):
             tex_bytes = write_bc7_dds(conv.texture, template=tex_original, srgb=tfmt == DXGI_BC7_UNORM_SRGB)
         else:
             tex_bytes = write_dds(conv.texture)
+
+        if stage == "texture":
+            # Test: Jango's own model with the avatar's texture.
+            writes = []
+            for m, lst in model_targets.items():
+                for a, e in lst:
+                    raw = sbh_model.write(sbh_model.read(a.read(e)[1]))
+                    writes.append((a, e, ZSTD_BLOCKS, encode_blocks(raw, ZSTD_BLOCKS), len(raw)))
+            for a, e in tex_targets:
+                writes.append((a, e, 0, tex_bytes, len(tex_bytes)))
+            stats = {"stage": stage, "texture_alpha": opts.atlas_alpha,
+                     "bytes_added": sum(len(w[3]) for w in writes)}
+            return {"writes": writes, "stats": stats, "skipped": [], "archives": {a.path.name: a for a in arcs}}
 
         anim_entries = []
         for a in arcs:
@@ -336,7 +390,8 @@ def prepare(game_dir, vrm, opts=None, progress=lambda m: None, stage="full"):
         for a, e, out in new_anims:
             writes.append((a, e, ZSTD_BLOCKS, encode_blocks(out, ZSTD_BLOCKS), len(out)))
         total = sum(len(w[3]) for w in writes)
-        stats = dict(conv.stats, stage=stage, game_limits=env, skin_lead=lead_rule, models_left_unchanged=model_notes, jango_height_m=round(height, 3), avatar_height_before_m=round(before, 3),
+        stats = dict(conv.stats, stage=stage, game_limits=env, texture_alpha=opts.atlas_alpha,
+                     group_order="heaviest first" if opts.weights_desc else "by bone index", skin_lead=lead_rule, models_left_unchanged=model_notes, jango_height_m=round(height, 3), avatar_height_before_m=round(before, 3),
                      animations=len(new_anims), animations_skipped=len(skipped),
                      bake_seconds=round(time.time() - t0, 1), bytes_added=total)
         return {"writes": writes, "stats": stats, "skipped": skipped,

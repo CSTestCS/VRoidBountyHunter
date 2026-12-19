@@ -82,6 +82,12 @@ class Options:
     # Limits taken from the game's own models (install.game_envelope); None = module defaults.
     max_tris_mesh: int = None
     max_verts_mesh: int = None
+    # Skinning conventions and limits measured on the game's own models.
+    max_group_bones: int = 4      # bones per skin group
+    max_groups_mesh: int = None   # skin groups per mesh piece
+    max_runs_mesh: int = None     # weight runs per mesh piece
+    weights_desc: bool = False    # a group's bones listed heaviest first
+    atlas_alpha: int = 255        # alpha written into the texture (the game's own typical value)
     bone_names: dict = field(default_factory=dict)
 
 
@@ -287,7 +293,7 @@ def convert(vrm, jango, opts=None, progress=lambda m: None):
     verts, tris, atlas, astats = _gather_meshes(vrm, vsk, vrest, pose_world, gidx, R, opts)
     max_t = opts.max_tris_mesh or MAX_TRIS
     max_v = opts.max_verts_mesh or MAX_VERTS
-    meshes = _split_meshes(verts, tris, jango, mirrored, max_t, max_v)
+    meshes = _split_meshes(verts, tris, jango, mirrored, max_t, max_v, opts)
 
     model = sm.Model(jango.flags, jango.root.copy(), bones, meshes, jango.count_extra, jango.runtime,
                      [b"\0" * sm.RT_REC] * len(meshes))
@@ -480,7 +486,7 @@ def _gather_meshes(vrm, vsk, vrest, pose_world, gidx, R, opts):
         images.append(img)
         infos[mi] = (k, img, mode, cutoff)
     atlas, rects, side = _build_atlas(images, opts)
-    atlas[..., 3] = 255
+    atlas[..., 3] = int(np.clip(opts.atlas_alpha, 0, 255))
 
     v = _Verts()
     tris = []
@@ -552,8 +558,28 @@ def _winding_sign(pos, idx, nrm):
     return float(np.sign(np.sum(np.einsum("ij,ij->i", face, vn))))
 
 
-def _split_meshes(verts, tris, jango, mirrored, max_tris=None, max_verts=None):
+def _jango_material(jango):
+    """The material record of Jango's body mesh, copied as it is (the texture's
+    .mat file defines it as a reflection-map material, and the engine expects
+    the model to agree)."""
+    for m in jango.meshes:
+        if m.material.tex.lower() == TEXTURE.lower():
+            mt = m.material
+            return sm.Material(mt.kind, mt.tex, mt.tex2, mt.ints, mt.raw)
+    return sm.Material(1, TEXTURE, "")
+
+
+def _split_meshes(verts, tris, jango, mirrored, max_tris=None, max_verts=None, opts=None):
     """Cut into meshes the game can index (16-bit), each with its skin groups."""
+    opts = opts or Options()
+    nbones_max = max(1, min(4, opts.max_group_bones or 4))
+    for k in ("pos", "nrm", "uv", "weights"):
+        bad = ~np.isfinite(verts[k])
+        if bad.any():
+            verts[k] = np.where(bad, 0.0, verts[k])
+    ln = np.linalg.norm(verts["nrm"], axis=1)
+    verts["nrm"][ln < 1e-8] = [0, 0, 1.0]
+    verts["nrm"] = verts["nrm"] / np.linalg.norm(verts["nrm"], axis=1, keepdims=True)
     # Follow the game's own winding convention, measured on the player model.
     ref = [(_winding_sign(m.pos.astype(float), m.indices.reshape(-1, 3).astype(int), m.nrm.astype(float)),
             len(m.indices)) for m in jango.meshes if len(m.indices)]
@@ -572,25 +598,35 @@ def _split_meshes(verts, tris, jango, mirrored, max_tris=None, max_verts=None):
         for b, w in zip(vb[i], vw[i]):
             if w > 0:
                 acc[int(b)] = acc.get(int(b), 0.0) + float(w)
-        top = sorted(acc.items(), key=lambda t: -t[1])[:4] or [(int(vb[i][0]), 1.0)]
-        top.sort()
+        top = sorted(acc.items(), key=lambda t: (-t[1], t[0]))[:nbones_max] or [(int(vb[i][0]), 1.0)]
+        if not opts.weights_desc:
+            top.sort()
         s = sum(w for _, w in top)
         for k, (b, w) in enumerate(top):
             bb[i, k], bw[i, k] = b, w / s
         keys.append(tuple(b for b, _ in top))
 
     template = jango.meshes[0]
+    material = _jango_material(jango)
+    run_key = [(keys[i], tuple(np.round(bw[i], 6))) for i in range(nv)]
+    max_g = opts.max_groups_mesh or 1 << 30
+    max_r = opts.max_runs_mesh or 1 << 30
     out = []
     start = 0
     while start < len(tris):
-        chunk, used = [], {}
+        chunk, used, gset, rset = [], {}, set(), set()
         for t in tris[start:]:
             new = [x for x in t if x not in used]
-            if len(chunk) >= (max_tris or MAX_TRIS) or len(used) + len(set(new)) > (max_verts or MAX_VERTS):
+            ng = {keys[x] for x in new} - gset
+            nr = {run_key[x] for x in new} - rset
+            if chunk and (len(chunk) >= (max_tris or MAX_TRIS) or len(used) + len(set(new)) > (max_verts or MAX_VERTS)
+                          or len(gset) + len(ng) > max_g or len(rset) + len(nr) > max_r):
                 break
             for x in t:
                 if x not in used:
                     used[x] = len(used)
+            gset |= ng
+            rset |= nr
             chunk.append(t)
         start += len(chunk)
         old = np.array(list(used.keys()))
@@ -610,7 +646,7 @@ def _split_meshes(verts, tris, jango, mirrored, max_tris=None, max_verts=None):
                 cur.runs[-1].count += 1
             else:
                 cur.runs.append(sm.Run(k, 1, wt + (0.0,) * (4 - len(wt))))
-        mat = sm.Material(1, TEXTURE, "")
+        mat = sm.Material(material.kind, material.tex, material.tex2, material.ints, material.raw)
         out.append(sm.Mesh(idx, verts["pos"][old].astype(np.float32), verts["uv"][old].astype(np.float32),
                            verts["nrm"][old].astype(np.float32), groups, mat, template.sub_word,
                            template.sub_int, template.slot_tail, (0, 0), True))

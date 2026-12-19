@@ -291,6 +291,7 @@ class App:
         "anims": "your avatar, with Jango's animations fitted to its proportions",
         "full": "your avatar, with fitted animations and hair and clothing physics",
         "jango": "a test: Jango's own model written back unchanged (he will look like Jango)",
+        "texture": "a test: Jango's own model wearing your avatar's texture (he will look scrambled)",
     }
 
     def _check_path(self):
@@ -359,7 +360,7 @@ class App:
         self.run(f"Installing {self.STAGE_TEXT[stage]}. This takes a few minutes…", work, done)
 
     def _ask_about(self, stage):
-        n = {"model": 1, "anims": 2, "full": 3, "jango": 2}[stage]
+        n = {"model": 1, "anims": 2, "full": 3, "jango": 2, "texture": 2}[stage]
         self.check_lbl.configure(text=f"Step {n}: {self.STAGE_TEXT[stage]}.\nStart the game from Steam and "
                                       "load into gameplay, then come back and press one of these:")
         self.check_frame.grid()
@@ -386,7 +387,7 @@ class App:
         physics = self.check["physics"]
         nxt, final = None, None
         if stage == "model":
-            nxt = "anims" if worked else "jango"
+            nxt = "anims" if worked else "texture"
         elif stage == "anims":
             if worked:
                 nxt, final = ("full", None) if physics else (None, "anims")
@@ -394,7 +395,7 @@ class App:
                 final = "model"
         elif stage == "full":
             final = "full" if worked else "anims"
-        elif stage == "jango":
+        elif stage in ("jango", "texture"):
             final = "none"
         self.write_log()
         if nxt:
@@ -407,10 +408,15 @@ class App:
             messagebox.showinfo(TITLE, "Your avatar is in the game with physics. Enjoy!")
         elif final == "none":
             res = self.check["results"]
-            why = ("the game accepted Jango's own files written back, so it refuses something in the avatar's "
-                   "model" if res.get("jango") == "worked" else
-                   "the game crashed even with Jango's own files written back, so it refuses the way files "
-                   "are written into its archives")
+            if "texture" in res:
+                why = ("Jango's model with your avatar's texture worked, so the game refuses something in the "
+                       "avatar's mesh or skin" if res["texture"] == "worked" else
+                       "Jango's own model crashed with your avatar's texture, so the game refuses the texture")
+            else:
+                why = ("the game accepted Jango's own files written back, so it refuses something in the "
+                       "avatar's model" if res.get("jango") == "worked" else
+                       "the game crashed even with Jango's own files written back, so it refuses the way files "
+                       "are written into its archives")
             self.say(f"Nothing worked: {why}. The original game is being restored.")
             self.check = None
             self._save_check()

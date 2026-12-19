@@ -186,3 +186,60 @@ def write_bc7_dds(rgba, template=None, srgb=True):
     head += struct.pack("<IIIII", _CAPS, 0, 0, 0, 0)
     head += struct.pack("<IIIII", fmt, 3, 0, 1, 0)
     return head + body
+
+
+def bc7_alpha_estimate(blob):
+    """Typical alpha (0..255) of a BC7 DDS's top mip level, from the blocks'
+    alpha endpoints (no full decode). Modes 0-3 have no alpha (255)."""
+    w, h, _, fmt = read_dds_header(blob)
+    if fmt not in (DXGI_BC7_UNORM, DXGI_BC7_UNORM_SRGB):
+        raise ValueError("not a BC7 texture")
+    n = (-(-w // 4)) * (-(-h // 4))
+    raw = np.frombuffer(blob, np.uint8, n * 16, 148).reshape(n, 16)
+    bits = np.unpackbits(raw, axis=1, bitorder="little").astype(np.int64)
+
+    def field(sel, start, nbits):
+        v = np.zeros(sel.sum(), np.int64)
+        for k in range(nbits):
+            v |= bits[sel, start + k] << k
+        return v
+
+    def expand(v, nbits):
+        v = v << (8 - nbits)
+        return v | (v >> nbits)
+
+    mode = np.argmax(bits[:, :8] == 1, axis=1)
+    mode[bits[:, :8].sum(1) == 0] = 8          # reserved/invalid
+    alpha = np.full(n, 255.0)
+    for m in (4, 5):
+        sel = mode == m
+        if not sel.any():
+            continue
+        start = m + 1
+        rot = field(sel, start, 2)
+        if m == 4:
+            start += 3
+            cbits, abits = 5, 6
+        else:
+            start += 2
+            cbits, abits = 7, 8
+        ch = [(field(sel, start + 2 * c * cbits, cbits), field(sel, start + (2 * c + 1) * cbits, cbits))
+              for c in range(3)]
+        astart = start + 6 * cbits
+        a = (expand(field(sel, astart, abits), abits) + expand(field(sel, astart + abits, abits), abits)) / 2
+        cav = [(expand(x, cbits) + expand(y, cbits)) / 2 for x, y in ch]
+        res = a.astype(float)
+        for r in (1, 2, 3):   # rotation swaps alpha with a colour channel
+            res[rot == r] = cav[r - 1][rot == r]
+        alpha[sel] = res
+    sel = mode == 6
+    if sel.any():
+        a0 = field(sel, 7 + 6 * 7, 7); a1 = field(sel, 7 + 7 * 7, 7)
+        p0 = field(sel, 63, 1); p1 = field(sel, 64, 1)
+        alpha[sel] = ((a0 * 2 + p0) + (a1 * 2 + p1)) / 2
+    sel = mode == 7
+    if sel.any():
+        start = 8 + 6 + 12 * 5
+        a = sum(expand(field(sel, start + k * 5, 5), 5) for k in range(4)) / 4
+        alpha[sel] = a
+    return int(round(float(np.median(alpha))))

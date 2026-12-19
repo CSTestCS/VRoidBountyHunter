@@ -132,3 +132,21 @@ back unchanged, to tell a problem with the avatar's model from a problem in
 how files are written into the archives.
 When an avatar is installed, the app also copies Windows' crash records for
 TangoPC.exe into its log.
+
+The guided check in 0.2.4 showed that writing into the archives works (Jango's
+own model written back ran fine) and that the game refuses the avatar's model
+even with Jango's own animations. Since 0.2.5 the model follows the game's own
+conventions wherever they can be measured:
+- Material: Jango's body material record, copied byte for byte. `jangomap_rgba`
+  has a `.mat` file making it a `Shader_ReflectionMap2` material with
+  `jangochrome` as the environment map; earlier versions used it with the
+  plain diffuse type, which disagrees with that file.
+- Texture alpha: set to the typical alpha of the game's own `jangomap_rgba`
+  (read from the BC7 blocks' alpha endpoints), so the reflection strength
+  matches Jango's armour.
+- Skinning: bones per skin group, skin groups per mesh piece and weight runs
+  per piece stay within the largest values in the game's skinned character
+  models, and a group's bones are ordered the way Jango's own model orders them.
+- Non-finite positions, normals, UVs or weights are cleaned up.
+If step 1 still crashes, the check tries Jango's own model wearing the avatar's
+texture, which tells a texture problem from a mesh or skin problem.

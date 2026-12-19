@@ -281,7 +281,9 @@ def test_meshes_stay_inside_jangos_sizes(tmp_path, monkeypatch):
     assert len(conv.model.meshes) > 3
     for mesh in conv.model.meshes:
         assert len(mesh.indices) // 3 <= 40 and len(mesh.pos) <= 60
-        assert mesh.material.kind == 1 and mesh.material.tex == "jangomap_rgba.tga" and mesh.material.tex2 == ""
+        # Jango's body material, copied byte for byte.
+        assert mesh.material.raw == jango.meshes[0].material.raw
+        assert sm.write(conv.model).count(jango.meshes[0].material.raw) == len(conv.model.meshes)
     assert sm.read(sm.write(conv.model))
 
 
@@ -294,8 +296,13 @@ def test_avatar_stays_inside_the_games_limits(tmp_path):
     a = Archive(game / "data_1.buny")
     m = sm.read(a.read(a.find(sg.J + "jango_bf.bin"))[1])
     a.close()
+    assert env["group_bones"] == 2 and env["groups_mesh"] == 2 and env["runs_mesh"] == 3
     for mesh in m.meshes:
         assert len(mesh.pos) <= env["verts_mesh"] and len(mesh.indices) // 3 <= env["tris_mesh"]
+        assert max(len(g.bones) for g in mesh.groups) <= env["group_bones"]
+        assert len(mesh.groups) <= env["groups_mesh"]
+        assert sum(len(g.runs) for g in mesh.groups) <= env["runs_mesh"]
+        assert mesh.material.raw == sm.read(sg.model_bytes()).meshes[0].material.raw
     inst.restore(game)
 
 
@@ -307,7 +314,7 @@ def test_no_room_for_bones_means_no_physics_bones(tmp_path, monkeypatch):
     inst.restore(game)
 
 
-@pytest.mark.parametrize("stage", ["jango", "model", "anims", "full"])
+@pytest.mark.parametrize("stage", ["jango", "texture", "model", "anims", "full"])
 def test_install_stages(tmp_path, stage):
     game = sg.build_game(tmp_path / "game")
     before = {p.name: p.read_bytes() for p in game.glob("*.buny")}
@@ -320,9 +327,9 @@ def test_install_stages(tmp_path, stage):
     clip = sa.read(b.read(b.find(sg.J + "animations/jango_leanleft.abin"))[1])
     clip_raw = b.read(b.find(sg.J + "animations/jango_leanleft.abin"))[1]
     b.close()
-    if stage == "jango":
+    if stage in ("jango", "texture"):
         assert sm.check_round_trip(m_bytes) is None and len(sm.read(m_bytes).bones) == 47
-        assert tex == sg.bc7()
+        assert (tex == sg.bc7()) == (stage == "jango") and len(tex) == len(sg.bc7())
         assert clip_raw == sg.game_files(False)[6][1]
     else:
         m = sm.read(m_bytes)
@@ -338,3 +345,12 @@ def test_install_stages(tmp_path, stage):
             assert len(m.bones) == 50 and any(t.bone == "Hair1" for t in clip.tracks)
     inst.restore(game)
     assert {p.name: p.read_bytes() for p in game.glob("*.buny")} == before
+
+
+def test_skin_conventions():
+    m = sm.read(sg.model_bytes())
+    assert inst.skin_conventions([m]) is False      # (2, 3) ascending: index order
+    m.meshes[0].groups = [sm.Group((5, 2), [sm.Run(0, 10, (0.7, 0.3, 0, 0))])]
+    for mesh in m.meshes[1:]:
+        mesh.groups = [g for g in mesh.groups if len(g.bones) < 2]
+    assert inst.skin_conventions([m]) is True       # heaviest first, not by index
